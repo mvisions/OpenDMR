@@ -75,6 +75,7 @@
 #include "tx_screen.h"
 #include "tx_target.h"
 #include "dual_watch.h"
+#include "p25_radio.h"
 
 #define BIT_DUAL_WATCH    (1UL << 10) // BIT_DUAL_WATCH (BIT_UNUSED_1)
 #define BIT_DW_TX_1       (1UL << 25) // the selected path: the first (neither, older settings: the first too)
@@ -83,9 +84,11 @@
 #define DW_TICK_MS        10
 #define DW_DWELL_FM_MS    135   // as the VFO dual watch of OpenGD77
 #define DW_DWELL_DMR_MS   150   // the HR_C7000 needs a few timeslots to see a DMR signal
+#define DW_DWELL_P25_MS   300   // allow a control-channel data unit to arrive after the retune
 #define DW_SETTLE_MS      30    // after a change of frequency, before looking for a signal
 #define DW_CHECK_FM_MS    500   // carrier seen: time for the squelch and the tone to open the audio
 #define DW_CHECK_DMR_MS   1500  // sync seen: time for the voice (1 superframe + 1 timeslot, 4 times)
+#define DW_CHECK_P25_MS   1500  // control data seen: enough time for a grant and the voice to start
 #define DW_HANG_MS        3000  // after the signal, on that path, for the answer
 #define DW_FOLLOW_MS      10000 // the transmission follows the path heard during this time after its signal
 #define DW_REDRAW_RX_MS   250
@@ -326,32 +329,41 @@ static bool dmr(void)
     return paths[current].channel.mode == CODEPLUG_MODE_DMR;
 }
 
+static bool p25(void)
+{
+    return paths[current].channel.mode == CODEPLUG_MODE_P25;
+}
+
 // Every DW_TICK_MS (uiDualWatch.c watch()); true: redraw
 static bool watch(uint32_t now)
 {
     uint32_t elapsed = now - state_ms;
     state_t was = state;
+    p25_call_t p25_call;
+    bool p25_receiving = p25() && p25_radio_call(&p25_call) && p25_call.active;
 
     switch (state) {
         case STATE_WATCHING:
             if (elapsed < DW_SETTLE_MS) {
                 break;
             }
-            if (radio_audio_heard()) {
+            if (radio_audio_heard() || p25_receiving) {
                 state = STATE_RECEIVING;
                 signal_ms = now;
-            } else if (dmr() ? dmr_has_sync() : radio_has_carrier()) {
+            } else if (p25() ? p25_radio_heard_within(DW_CHECK_P25_MS) :
+                       (dmr() ? dmr_has_sync() : radio_has_carrier())) {
                 state = STATE_CHECKING;
                 state_ms = now;
-            } else if ((elapsed >= (dmr() ? DW_DWELL_DMR_MS : DW_DWELL_FM_MS)) && !paths_same()) {
+            } else if ((elapsed >= (p25() ? DW_DWELL_P25_MS : (dmr() ? DW_DWELL_DMR_MS : DW_DWELL_FM_MS))) &&
+                       !paths_same()) {
                 tune_path(1 - current, now);
             }
             break;
         case STATE_CHECKING:
-            if (radio_audio_heard()) {
+            if (radio_audio_heard() || p25_receiving) {
                 state = STATE_RECEIVING;
                 signal_ms = now;
-            } else if (elapsed >= (dmr() ? DW_CHECK_DMR_MS : DW_CHECK_FM_MS)) {
+            } else if (elapsed >= (p25() ? DW_CHECK_P25_MS : (dmr() ? DW_CHECK_DMR_MS : DW_CHECK_FM_MS))) {
                 state = STATE_WATCHING; // nothing for us (another tone, another colour code): go on
                 if (!paths_same()) {
                     tune_path(1 - current, now);
@@ -399,6 +411,7 @@ static void enter(void *arg)
     sk2_held = false;
     paths_from_home();
     load_paths();
+    radio_set_dual_watch(true);
     if (from_tx) {
         tune_path(current, now);
         signal_ms = now;
@@ -412,6 +425,7 @@ static void enter(void *arg)
 
 static void leave(void)
 {
+    radio_set_dual_watch(false);
     radio_set_scanning(false);
 }
 
@@ -426,6 +440,7 @@ static void resume(void)
     memcpy(&before, &paths[sel].channel, sizeof(before));
     paths_from_home();
     load_paths();
+    radio_set_dual_watch(true);
     if ((path_ref(sel) != ref) || (memcmp(&before, &paths[sel].channel, sizeof(before)) != 0)) {
         tune_path(sel, systime_get_ms());
         state = STATE_WATCHING;

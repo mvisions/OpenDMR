@@ -96,7 +96,7 @@ static int tap_n;
 static p25_call_t call;
 static uint32_t control_frequency;
 static volatile bool retune_reset;
-static bool trunk_follow_enabled;
+
 static bool following_call;
 static TickType_t last_ldu;
 static volatile TickType_t heard_at; // a data unit with the channel's NAC decoded (p25_radio_heard_within())
@@ -323,7 +323,7 @@ static bool follow_grant(const p25_group_grant *grant, uint16_t nac)
 
 static void tsdu(const p25_frame *frame)
 {
-    if (!trunk_follow_enabled || following_call) {
+    if (!radio_p25_follow_allowed() || following_call) {
         return;
     }
     for (int i = 0; i < frame->ntsbk; i++) {
@@ -646,7 +646,6 @@ void p25_radio_start(void)
 {
     p25_band_plan_reset(&band_plan);
     control_frequency = radio_rx_frequency();
-    trunk_follow_enabled = radio_p25_follow_allowed();
     following_call = false;
     retune_reset = false;
     if (afrx_start(&ops)) {
