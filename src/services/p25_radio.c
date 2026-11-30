@@ -99,7 +99,7 @@ static int tap_n;
 static p25_call_t call;
 static volatile uint32_t control_frequency;
 static volatile bool retune_reset;
-static bool trunk_follow_enabled; // an RX-only channel, not scanning: may follow grants (the option decides)
+static bool trunk_follow_enabled; // an RX-only channel, not scanning (dual watch is fine): may follow grants (the option decides)
 static volatile bool following_call;
 static volatile uint16_t skip_tgid;
 static volatile TickType_t tsdu_at; // the last TSDU decoded with trunk following on
@@ -689,7 +689,7 @@ void p25_radio_start(void)
 {
     p25_band_plan_reset(&band_plan);
     control_frequency = radio_rx_frequency();
-    trunk_follow_enabled = radio_p25_follow_allowed();
+    trunk_follow_enabled = radio_p25_follow_allowed(); // dual watch included (radio.c)
     following_call = false;
     retune_reset = false;
     tsdu_heard = false;

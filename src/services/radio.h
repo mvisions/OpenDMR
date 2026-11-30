@@ -128,6 +128,7 @@ uint8_t radio_noise(void);      // the last noise reading (the RSSI screen)
 
 void radio_set_scanning(bool on); // scanning: no receive beeps, no beacons or bursts, fast readings on DMR
 bool radio_is_scanning(void);
+void radio_set_dual_watch(bool on);
 // Scanning a digital channel: the strongest reading since the last retune settled, and how many (0: none yet)
 uint8_t radio_scan_peak(uint16_t *samples);
 
