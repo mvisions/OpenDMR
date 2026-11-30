@@ -34,7 +34,17 @@
 #include <errno.h>
 #include <stddef.h>
 #include <sys/stat.h>
-#include <reent.h>
+#include <unistd.h>
+
+/*
+ * The C-SKY minilibc toolchain does not provide newlib's reent.h. These
+ * syscall shims only need the errno field, which is the first field in the
+ * newlib _reent structure.
+ */
+struct _reent
+{
+    int _errno;
+};
 
 void *_sbrk_r(struct _reent *r, ptrdiff_t increment)
 {
@@ -79,7 +89,7 @@ int _kill_r(struct _reent *r, int pid, int sig)
     return -1;
 }
 
-_off_t _lseek_r(struct _reent *r, int fd, _off_t offset, int whence)
+off_t _lseek_r(struct _reent *r, int fd, off_t offset, int whence)
 {
     (void)fd;
     (void)offset;
@@ -88,7 +98,7 @@ _off_t _lseek_r(struct _reent *r, int fd, _off_t offset, int whence)
     return -1;
 }
 
-_ssize_t _read_r(struct _reent *r, int fd, void *buffer, size_t length)
+ssize_t _read_r(struct _reent *r, int fd, void *buffer, size_t length)
 {
     (void)fd;
     (void)buffer;
@@ -97,7 +107,7 @@ _ssize_t _read_r(struct _reent *r, int fd, void *buffer, size_t length)
     return -1;
 }
 
-_ssize_t _write_r(struct _reent *r, int fd, const void *buffer, size_t length)
+ssize_t _write_r(struct _reent *r, int fd, const void *buffer, size_t length)
 {
     (void)fd;
     (void)buffer;

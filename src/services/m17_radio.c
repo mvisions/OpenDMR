@@ -229,6 +229,20 @@ static void log_stream(void)
     m17_stream_log_n++;
 }
 
+static int same_ascii_ignore_case(const char *a, const char *b)
+{
+    while (*a && *b) {
+        char ca = (*a >= 'a' && *a <= 'z') ? (char)(*a - ('a' - 'A')) : *a;
+        char cb = (*b >= 'a' && *b <= 'z') ? (char)(*b - ('a' - 'A')) : *b;
+        if (ca != cb) {
+            return 0;
+        }
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
 // a packet received (its LSF in rx.lsf): a text message to us or to all into the messages (sms.c)
 static void packet(void)
 {
@@ -241,7 +255,7 @@ static void packet(void)
     if ((rx.packet_len < 2) || (rx.packet[0] != M17_PACKET_SMS) || (rx.packet[rx.packet_len - 1] != 0)) {
         return; // not a text (or not NUL terminated)
     }
-    if (strcmp(dst, "ALL") && strcasecmp(dst, own)) {
+    if (strcmp(dst, "ALL") && !same_ascii_ignore_case(dst, own)) {
         return; // to another station
     }
     sms_m17_text(src, dst, (const char *)&rx.packet[1]);
