@@ -476,6 +476,7 @@ bool radio_p25_follow_frequency(uint32_t frequency)
         return false;
     }
     rs.p25_follow_frequency = frequency;
+    rs.p25_follow_generation = rs.channel_gen;
     rs.p25_follow_pending = true;
     taskEXIT_CRITICAL();
     radio_wake();
