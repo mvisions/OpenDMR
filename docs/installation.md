@@ -1,6 +1,6 @@
 # OpenDMR 安装手册
 
-把 **Baofeng DM-32 / DM-32UV** 从原厂固件换成 OpenDMR，以及以后的升级和恢复原厂。English: [installation.en.md](installation.en.md) · Español: [installation.es.md](https://github.com/va3bpf/opendmr-languages/blob/main/docs/installation.es.md)。
+把 **Baofeng DM-32 / DM-32UV** 从原厂固件换成 OpenDMR，以及以后的升级和恢复原厂。English: [installation.en.md](installation.en.md) · Русский：[installation.ru.md](installation.ru.md) · Español: [installation.es.md](https://github.com/va3bpf/opendmr-languages/blob/main/docs/installation.es.md)。
 装好以后怎么用见 [使用说明书](manual.md)。
 
 > ⚠️ **刷机有变砖风险，后果自负。**
@@ -38,7 +38,7 @@
 | `tools/common/cable_speed.py` | 上面这些工具共用的数据线速率设置（`--baud`） |
 | `docs/manual.md`、`docs/manual.en.md`、`docs/manual/` | 使用说明书 |
 | `opendmr-cps.html` | 我们的写频软件（OpenDMR CPS），Chrome / Edge 双击打开，见 [5](#5-写码表) |
-| `docs/installation.md`、`docs/installation.en.md`、`README.md`、`README.en.md` | 本手册、项目说明 |
+| `docs/installation.md`、`docs/installation.en.md`、`docs/installation.ru.md`、`README.md`、`README.en.md` | 本手册、项目说明 |
 | `licences/` | 字体（Roboto Condensed、Noto Sans SC）的 OFL 许可 |
 | `VERSION.txt` | 版本、git 提交号、打包时间 |
 

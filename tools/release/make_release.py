@@ -59,6 +59,7 @@ FILES = {
     'README.en.md': 'README.en.md',
     'docs/installation.md': 'docs/installation.md',
     'docs/installation.en.md': 'docs/installation.en.md',
+    'docs/installation.ru.md': 'docs/installation.ru.md',
     'docs/manual.md': 'docs/manual.md',
     'docs/manual.en.md': 'docs/manual.en.md',
 }
@@ -192,7 +193,7 @@ def notes_since_last_tag(version):
     log = git('log', '--no-merges', '--format=- %s', span).splitlines()
     head = 'Since %s:' % tags[0] if tags else 'Changes:'
     return '\n'.join(['OpenDMR %s (commit %s).' % (version, git('rev-parse', '--short', 'HEAD')), '',
-                      'Installing: docs/installation.md (中文) / docs/installation.en.md (English), in the zip too.',
+                      'Installing: docs/installation.md (中文) / docs/installation.en.md (English) / docs/installation.ru.md (Русский), in the zip too.',
                       '', head] + log[:100])
 
 
