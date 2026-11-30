@@ -273,10 +273,16 @@ static void voice(const uint8_t imbe[18])
     voice_play_put();
 }
 
+static bool grant_matches_target(const p25_group_grant *grant)
+{
+    uint16_t target = extra_option(EXTRA_OPTION_P25_TRUNK_ALL_TG) ? grant->group_id : tx_tgid;
+    return p25_group_grant_matches_target(grant, target);
+}
+
 static bool follow_grant(const p25_group_grant *grant, uint16_t nac)
 {
     uint64_t frequency_hz;
-    if (!p25_group_grant_matches_target(grant, tx_tgid) ||
+    if (!grant_matches_target(grant) ||
         !p25_band_plan_frequency(&band_plan, grant->channel_id, grant->channel_number, &frequency_hz) ||
         (frequency_hz / 10 > UINT32_MAX)) {
         return false;

@@ -487,4 +487,5 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_HIDE_FREQUENCY] = "Hide freq",
     [TEXT_ADD_TO_ZONE] = "Add to zone",
     [TEXT_P25_TRUNK_FOLLOW] = "P25 trunking",
+    [TEXT_P25_TRUNK_ALL_TG] = "P25 all TG",
 };
