@@ -61,6 +61,7 @@ typedef struct {
 static level_t stack[STACK_DEPTH];
 static int depth = 0;
 static bool redraw = false;
+static void (*overlay_draw)(void);
 
 static const int16_t *key_beep = SOUND_KEY; // the next key beep (nextKeyBeepMelody, ui_key_beep()), then back to it
 
@@ -250,6 +251,20 @@ void ui_redraw(void)
     redraw = true;
 }
 
+void ui_set_overlay(void (*draw_overlay)(void))
+{
+    overlay_draw = draw_overlay;
+    redraw = true;
+}
+
+void ui_handle_current(const ui_event_t *ev)
+{
+    if (top() && top()->handle && top()->handle(ev)) {
+        redraw = true;
+    }
+    ui_tune();
+}
+
 void ui_timer_start(uint32_t ms)
 {
     timer_due_ms = systime_get_ms() + ms;
@@ -347,6 +362,9 @@ static void draw(void)
     fb_clear(theme_colour(THEME_COLOUR_BACKGROUND));
     if (top() && top()->draw) {
         top()->draw();
+    }
+    if (overlay_draw) {
+        overlay_draw();
     }
     if (notice.showing) {
         ui_notice_draw(notice.line1, notice.line2, (notice.line2 == NOTICE_TEXT) ? notice_text : NULL, notice.kind);

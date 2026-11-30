@@ -57,6 +57,7 @@
 #include "p25_phy.h"
 #include "p25_demod.h"
 #include "p25_radio.h"
+#include "p25_lockouts.h"
 #include "codeplug.h"
 #include "ui.h"
 #include "last_heard.h"
@@ -95,10 +96,11 @@ static uint8_t tap_dibits[144];
 static int tap_n;
 
 static p25_call_t call;
-static uint32_t control_frequency;
+static volatile uint32_t control_frequency;
 static volatile bool retune_reset;
 static bool trunk_follow_enabled; // an RX-only channel, not scanning: may follow grants (the option decides)
-static bool following_call;
+static volatile bool following_call;
+static volatile uint16_t skip_tgid;
 static volatile TickType_t tsdu_at; // the last TSDU decoded with trunk following on
 static volatile bool tsdu_heard;
 static bool control_shown; // what the screens were told (poll())
@@ -305,7 +307,7 @@ static bool follow_grant(const p25_group_grant *grant, uint16_t nac)
     if (!rx_group_configured) {
         target_matches = p25_group_grant_matches_target(grant, tx_tgid);
     }
-    if (!target_matches ||
+    if (!target_matches || p25_lockouts_has(grant->group_id) ||
         !p25_band_plan_frequency(&band_plan, grant->channel_id, grant->channel_number, &frequency_hz) ||
         (frequency_hz / 10 > UINT32_MAX)) {
         return false;
@@ -503,6 +505,13 @@ static void poll(void)
         ui_event_t ev = {.type = UI_EVENT_DATA, .what = UI_DATA_SIGNAL};
         ui_post(&ev);
     }
+    uint16_t skip = skip_tgid;
+    if (skip) {
+        skip_tgid = 0;
+        if (following_call && call.active && (call.tgid == skip)) {
+            call_end();
+        }
+    }
     if (call.active && ((xTaskGetTickCount() - last_ldu) >= pdMS_TO_TICKS(CALL_TIMEOUT))) {
         call_end();
     }
@@ -670,10 +679,26 @@ void p25_radio_start(void)
     retune_reset = false;
     tsdu_heard = false;
     control_shown = false;
+    skip_tgid = 0;
     if (afrx_start(&ops)) {
         heard = false;
         memset(&published, 0, sizeof(published));
     }
+}
+
+void p25_radio_skip_tgid(uint16_t tgid)
+{
+    skip_tgid = tgid;
+}
+
+bool p25_radio_following_call(void)
+{
+    return following_call;
+}
+
+bool p25_radio_call_is_current(void)
+{
+    return control_frequency != 0 && control_frequency == radio_rx_frequency();
 }
 
 void p25_radio_stop(void)

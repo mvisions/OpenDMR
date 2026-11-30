@@ -41,6 +41,8 @@
 #include "scan.h"
 #include "custom_data.h"
 #include "dual_watch.h"
+#include "p25_lockout_ui.h"
+#include "p25_lockouts.h"
 
 #define SETTLE_MS       30   // after a change, before the carrier is believed (SCAN_FREQ_CHANGE_SETTLING_INTERVAL)
 #define SHORT_PAUSE_MS  500  // a carrier: time for the tone or the audio (SCAN_SHORT_PAUSE_TIME)
@@ -158,10 +160,20 @@ bool scan_tick(scan_t *scan, scan_kind_t kind)
     if (!scan->active) {
         return false;
     }
+    if (p25_lockout_ui_pauses_scan()) {
+        return false;
+    }
     if (scan->move_now) { // locked out with *: away from its signal now
         scan->move_now = false;
         scan->state = STATE_SCANNING;
         return true;
+    }
+    if (kind == SCAN_P25) {
+        p25_call_t call;
+        if (p25_radio_call_is_current() && p25_radio_call(&call) && call.active && call.lco != P25_LCO_UNIT &&
+            p25_lockouts_has(call.tgid)) {
+            return true;
+        }
     }
     if (digital && (scan->state == STATE_SCANNING)) {
         signal_check(scan);
@@ -174,6 +186,13 @@ bool scan_tick(scan_t *scan, scan_kind_t kind)
         ((scan->state == STATE_PAUSED) && (settings.scan_mode_pause == MODE_HOLD))) {
         if (radio_audio_heard()) {
             if (settings.scan_mode_pause == MODE_STOP) {
+                if (kind == SCAN_P25 && (p25_lockouts_count(false) || p25_lockouts_count(true)) &&
+                    (int32_t)(now - scan->due_ms) < 0) {
+                    p25_call_t call;
+                    if (!p25_radio_call_is_current() || !p25_radio_call(&call) || !call.tgid) {
+                        return false;
+                    }
+                }
                 scan_stop(scan);
                 return false;
             }

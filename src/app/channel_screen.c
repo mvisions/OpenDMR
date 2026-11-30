@@ -789,6 +789,13 @@ int channel_screen_scanning(void)
     return scan_on_signal(&scan) ? 2 : (scan.active ? 1 : 0);
 }
 
+void channel_screen_skip_current(void)
+{
+    if (scan.active) {
+        scan.move_now = true;
+    }
+}
+
 bool channel_screen_lock_out(int number)
 {
     return skip_for_good(number);
