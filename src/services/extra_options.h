@@ -42,6 +42,7 @@
 #define EXTRA_OPTION_HIDE_FREQUENCY      (1UL << 4) // channels' RX / TX frequencies hidden everywhere (off: shown)
 #define EXTRA_OPTION_P25_TRUNK_FOLLOW    (1UL << 5) // RX-only P25 channels follow trunk grants (p25_radio.c)
 #define EXTRA_OPTION_HIDE_FREQUENCY_DW   (1UL << 6) // hidden in dual watch only (bit 4 clear; #252)
+#define EXTRA_OPTION_P25_TRUNK_ALL_TG    (1UL << 7) // follow all nonzero P25 trunk group grants
 
 // APRS "Send via" (aprs_via in the block)
 #define APRS_VIA_AFSK 0u

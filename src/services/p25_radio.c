@@ -295,15 +295,24 @@ static void voice(const uint8_t imbe[18])
     voice_play_put();
 }
 
+static bool grant_matches_target(const p25_group_grant *grant)
+{
+    bool rx_group_configured;
+
+    if (!grant->group_id || p25_lockouts_has(grant->group_id)) {
+        return false;
+    }
+    if (extra_option(EXTRA_OPTION_P25_TRUNK_ALL_TG)) {
+        return true;
+    }
+    bool matches = grant_matches_rx_group(grant, &rx_group_configured);
+    return rx_group_configured ? matches : p25_group_grant_matches_target(grant, tx_tgid);
+}
+
 static bool follow_grant(const p25_group_grant *grant, uint16_t nac)
 {
     uint64_t frequency_hz;
-    bool rx_group_configured;
-    bool target_matches = grant_matches_rx_group(grant, &rx_group_configured);
-    if (!rx_group_configured) {
-        target_matches = p25_group_grant_matches_target(grant, tx_tgid);
-    }
-    if (!target_matches || p25_lockouts_has(grant->group_id) ||
+    if (!grant_matches_target(grant) ||
         !p25_band_plan_frequency(&band_plan, grant->channel_id, grant->channel_number, &frequency_hz) ||
         (frequency_hz / 10 > UINT32_MAX)) {
         return false;
