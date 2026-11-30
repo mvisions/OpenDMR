@@ -97,7 +97,6 @@ static int tap_n;
 static p25_call_t call;
 static uint32_t control_frequency;
 static volatile bool retune_reset;
-static bool trunk_follow_enabled; // an RX-only channel, not scanning: may follow grants (the option decides)
 static bool following_call;
 static volatile TickType_t tsdu_at; // the last TSDU decoded with trunk following on
 static volatile bool tsdu_heard;
@@ -330,7 +329,7 @@ static bool follow_grant(const p25_group_grant *grant, uint16_t nac)
 static void tsdu(const p25_frame *frame)
 {
     // The option starts following; turned off during a call, the call still ends on the control channel
-    if (!trunk_follow_enabled || following_call || !extra_option(EXTRA_OPTION_P25_TRUNK_FOLLOW)) {
+    if (!radio_p25_follow_allowed() || following_call || !extra_option(EXTRA_OPTION_P25_TRUNK_FOLLOW)) {
         return;
     }
     tsdu_at = xTaskGetTickCount();
@@ -662,7 +661,6 @@ void p25_radio_start(void)
 {
     p25_band_plan_reset(&band_plan);
     control_frequency = radio_rx_frequency();
-    trunk_follow_enabled = radio_p25_follow_allowed();
     following_call = false;
     retune_reset = false;
     tsdu_heard = false;
@@ -692,7 +690,7 @@ void p25_radio_rx_retuned(void)
 
 bool p25_radio_control_heard(void)
 {
-    if (!trunk_follow_enabled || !extra_option(EXTRA_OPTION_P25_TRUNK_FOLLOW)) {
+    if (!radio_p25_follow_allowed() || !extra_option(EXTRA_OPTION_P25_TRUNK_FOLLOW)) {
         return false;
     }
     return following_call || (tsdu_heard && ((xTaskGetTickCount() - tsdu_at) < pdMS_TO_TICKS(1000)));
