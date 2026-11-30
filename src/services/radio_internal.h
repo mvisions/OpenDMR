@@ -86,6 +86,7 @@ typedef struct {
     bool p25_running;              // the P25 receiver runs (p25_radio.c)
     volatile bool p25_follow_pending;
     volatile uint32_t p25_follow_frequency;
+    volatile uint32_t p25_follow_generation;
     bool nxdn_running;             // the NXDN receiver runs (nxdn_radio.c)
     bool m17_running;              // the M17 receiver runs (m17_radio.c)
     bool dmrs_running;             // the DMR receiver in software runs (dmr_soft.c)
