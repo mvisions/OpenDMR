@@ -246,6 +246,23 @@ void apply_channel(void)
     tune_channel(&next, valid);
 }
 
+#define RETUNE_ONLY_MAX 5000 // 50 kHz (10 Hz units): farther, the whole set up (another band's LNA, calibration)
+
+// The same channel but its frequencies, a little apart (the satellites' Doppler correction, the VFO tuned)
+static bool only_retuned(const codeplug_channel_t *next)
+{
+    static codeplug_channel_t moved; // not on the radio task's stack
+    int32_t apart = (int32_t)(next->rx_freq - rs.channel.rx_freq);
+
+    if ((apart > RETUNE_ONLY_MAX) || (apart < -RETUNE_ONLY_MAX)) {
+        return false;
+    }
+    memcpy(&moved, &rs.channel, sizeof(moved));
+    moved.rx_freq = next->rx_freq;
+    moved.tx_freq = next->tx_freq;
+    return memcmp(&moved, next, sizeof(moved)) == 0;
+}
+
 void p25_follow_apply(void)
 {
     uint32_t frequency;
@@ -269,7 +286,7 @@ void p25_follow_apply(void)
     }
     rs.channel.rx_freq = frequency;
     lna(true, frequency);
-    fd6818_set_frequency(frequency, is_wide());
+    trx_tune(frequency);
     p25_radio_rx_retuned();
 }
 

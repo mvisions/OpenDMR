@@ -3,4 +3,4 @@
 	url = https://github.com/va3bpf/dmr-vocoder.git
 [submodule "p25"]
 	path = p25
-	url = https://github.com/va3bpf/p25-core.git
+	url = https://github.com/mvisions/p25-core.git
