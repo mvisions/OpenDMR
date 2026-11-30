@@ -76,6 +76,8 @@
 #include "tx_target.h"
 #include "dual_watch.h"
 #include "p25_radio.h"
+#include "p25_lockout_ui.h"
+#include "p25_lockouts.h"
 
 #define BIT_DUAL_WATCH    (1UL << 10) // BIT_DUAL_WATCH (BIT_UNUSED_1)
 #define BIT_DW_TX_1       (1UL << 25) // the selected path: the first (neither, older settings: the first too)
@@ -334,14 +336,36 @@ static bool p25(void)
     return paths[current].channel.mode == CODEPLUG_MODE_P25;
 }
 
+void dual_watch_skip_p25(void)
+{
+    if (ui_top_screen() != &dual_watch_screen || !p25()) {
+        return;
+    }
+    state = STATE_WATCHING;
+    if (!paths_same()) {
+        tune_path(1 - current, systime_get_ms());
+    } else {
+        state_ms = systime_get_ms();
+    }
+}
+
 // Every DW_TICK_MS (uiDualWatch.c watch()); true: redraw
 static bool watch(uint32_t now)
 {
+    if (p25_lockout_ui_pauses_scan()) {
+        return false;
+    }
     uint32_t elapsed = now - state_ms;
     state_t was = state;
     p25_call_t p25_call;
     bool p25_receiving = p25() && p25_radio_call(&p25_call) && p25_call.active;
 
+    if (p25_receiving && p25_radio_call_is_current() && (p25_call.lco != P25_LCO_UNIT) &&
+        p25_lockouts_has(p25_call.tgid) && !paths_same()) {
+        state = STATE_WATCHING;
+        tune_path(1 - current, now);
+        return true;
+    }
     switch (state) {
         case STATE_WATCHING:
             if (elapsed < DW_SETTLE_MS) {

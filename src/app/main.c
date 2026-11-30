@@ -80,6 +80,8 @@
 #include "test_link.h"
 #include "sms.h"
 #include "sms_screen.h"
+#include "p25_lockouts.h"
+#include "p25_lockout_ui.h"
 
 volatile unsigned long freertos_assert_line = 0;
 
@@ -91,7 +93,8 @@ static bool screen_hooks(const ui_event_t *ev)
         (ui_top_screen() != &boot_screen)) {
         display_theme_apply(); // the auto theme: light by day, dark at night
     }
-    return (!security_secured() && hotspot_screen_hook(ev)) || cps_screen_hook(ev) || fm_radio_hook(ev);
+    return (!security_secured() && hotspot_screen_hook(ev)) || cps_screen_hook(ev) || fm_radio_hook(ev) ||
+           p25_lockout_ui_event(ev);
 }
 
 int main(void)
@@ -116,6 +119,7 @@ int main(void)
     settings_load();
     display_light_start();
     codeplug_init();
+    p25_lockouts_load();
     dmr_ids_init();
     const ui_screen_t *lock = lock_screen_start();
     keymap_load();

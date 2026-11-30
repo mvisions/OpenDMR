@@ -55,6 +55,7 @@ codeplug_channel_t *vfo_screen_vfo(int vfo);
 void vfo_screen_save(int vfo); // after a change from another screen: written to the codeplug at once
 void vfo_screen_set_power(uint8_t power); // Power To All (codeplug_set_all_power()): the VFOs in RAM take it
 int vfo_screen_scanning(void);    // 0 no scan, 1 scanning, 2 standing on a signal (the test interface)
+void vfo_screen_skip_current(void);
 void vfo_screen_tone_scan(int type); // the quick menu: the receive tone scanned (0 all, 1 CTCSS, 2 DCS, 3 iDCS)
 // The dual watch: a frequency being typed drawn at x, y in font (false: none); typed
 bool vfo_screen_draw_entry(int32_t x, int32_t y, const font_t *font);

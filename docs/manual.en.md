@@ -340,6 +340,12 @@ While transmitting:
 - Main menu → **Scan lockouts** lists all of them, the kind on the right: Temp (until power off), Saved (a VFO
   frequency), Zone skip / All skip (a channel, from the codeplug: also those set in the CPS or the channel details).
   The menu key on a row unlocks it, the last row unlocks them all.
+- During a followed P25 trunk call, or while scanning or dual watching a P25 group call, hold **\*** and press **#**.
+  Select Temp or Permanent with the arrows and confirm with **OK**, or cancel with Back. The active talk group is
+  skipped, not the shared frequency;
+  its TG is listed under Scan lockouts and can be unlocked there. These TG lockouts apply to trunk following, scanning
+  and dual watch, not ordinary conventional reception. They apply to the same TG number on every P25 system. A TG is
+  excluded even when it later carries speech; up to 32 temporary and 32 permanent TGs can be stored.
 - Radio options: Scan delay (how long it stays), Scan dwell (the time on each channel / frequency), Scan mode (Hold /
   Pause / Stop), Scan On Boot.
 - DMR, P25 and NXDN channels take at least 50 ms each; where the signal strength rises over the noise, the scan waits up to
