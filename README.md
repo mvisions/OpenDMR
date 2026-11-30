@@ -29,6 +29,21 @@ DMR 热点（MMDVM）、VOX、可自定义的按键……见 [使用说明书](d
 
 ---
 
+## P25 Phase 1 测试版 — OpenDMR 0.10.3
+
+已经确认可用的 P25 Phase 1 trunking 实现已移植到官方 OpenDMR 0.10.3 基础上。
+这是一个**测试预发布版本**，不是最终版本。它**不包含** P25 Phase 2、TDMA、H-DQPSK 或实验性的 Phase 2 pipeline。
+
+- **[下载完整 ZIP 安装包](https://github.com/mvisions/OpenDMR/releases/download/v0.10.3-p25-phase1-test1/OpenDMR-0.10.3-p25-phase1-test1.zip)**
+- **[打开测试版 Release 页面](https://github.com/mvisions/OpenDMR/releases/tag/v0.10.3-p25-phase1-test1)**
+- 安装说明：[中文](docs/installation.md) · [English](docs/installation.en.md) · [Русский](docs/installation.ru.md)
+
+ZIP 包含固件、备份和升级工具、OpenDMR CPS v0.13.1，以及中文、英文和俄文安装说明。
+刷机前必须完整备份两颗 Flash。请在 Pull Request 之前报告电台型号、SHA-256、P25 系统信息，
+以及 FM、DMR、YSF、NXDN 的测试结果，并尽量附上日志、截图或视频。
+
+---
+
 ## 安装
 
 普通用户：从 [Releases](../../releases) 下载发布包，按 [安装手册](docs/installation.md) 操作（备份 → 写固件和中文字库 → 用 OpenGD77 CPS 写码表）。

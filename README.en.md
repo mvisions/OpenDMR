@@ -34,6 +34,22 @@ radio, GPS, APRS beacons, amateur satellite passes, DMR hotspot (MMDVM), VOX, us
 
 ---
 
+## P25 Phase 1 test release — OpenDMR 0.10.3
+
+The already confirmed P25 Phase 1 trunking implementation has been ported to the official OpenDMR 0.10.3 base.
+This is a **pre-release for testing**, not a final release. It does **not** contain P25 Phase 2, TDMA, H-DQPSK
+or the experimental Phase 2 pipeline.
+
+- **[Download the complete ZIP package](https://github.com/mvisions/OpenDMR/releases/download/v0.10.3-p25-phase1-test1/OpenDMR-0.10.3-p25-phase1-test1.zip)**
+- **[Open the test release page](https://github.com/mvisions/OpenDMR/releases/tag/v0.10.3-p25-phase1-test1)**
+- Installation guides: [English](docs/installation.en.md) · [中文](docs/installation.md) · [Русский](docs/installation.ru.md)
+
+The ZIP contains the firmware, backup/update tools, OpenDMR CPS v0.13.1 and the installation documentation.
+Make a complete backup of both Flash memories before flashing. Please report the radio model, checksum,
+P25 system details, FM/DMR/YSF/NXDN results, logs, screenshots or video before a Pull Request is opened.
+
+---
+
 ## Installing
 
 Users: download the package from [Releases](../../releases) and follow the
