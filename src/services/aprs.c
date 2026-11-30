@@ -709,8 +709,8 @@ static bool send_beacon(bool forced)
         uint32_t gateway = extra_options_aprs_dmr_gateway();
 
         if ((own_id != 0) && (gateway != 0)) {
-            dmr_report.latitude_e7 = (int32_t)llround(aprs.current.latitude * 1E7);
-            dmr_report.longitude_e7 = (int32_t)llround(aprs.current.longitude * 1E7);
+            dmr_report.latitude_e7 = (int32_t)lround(aprs.current.latitude * 1E7);
+            dmr_report.longitude_e7 = (int32_t)lround(aprs.current.longitude * 1E7);
             dmr_report.speed_knots = (aprs.current.speed > SPEED_MIN_CKN) ? (uint16_t)(aprs.current.speed / 100u)
                                                                           : APRS_DMR_SPEED_UNKNOWN;
             dmr_report.course = (aprs.current.bearing != BEARING_INVALID) ? (uint16_t)(aprs.current.bearing / 100u)
@@ -1137,6 +1137,6 @@ void aprs_debug_status(uint32_t *flags, int32_t *lat_e7, int32_t *lon_e7)
     *flags = ((uint32_t)aprs.enabled << 0) | ((uint32_t)aprs.has_config << 1) |
              ((uint32_t)position_valid() << 2) | ((uint32_t)aprs.dmr_waiting << 3) |
              ((uint32_t)aprs.dmr_ok << 4) | ((uint32_t)aprs.s.mode << 5);
-    *lat_e7 = isnan(lat) ? 0 : (int32_t)llround(lat * 1E7);
-    *lon_e7 = isnan(lon) ? 0 : (int32_t)llround(lon * 1E7);
+    *lat_e7 = isnan(lat) ? 0 : (int32_t)lround(lat * 1E7);
+    *lon_e7 = isnan(lon) ? 0 : (int32_t)lround(lon * 1E7);
 }
