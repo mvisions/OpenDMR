@@ -84,6 +84,8 @@ typedef struct {
     bool has_channel;
     bool dmr_running;              // the modem and the FD6818 in DMR (DMR, P25, NXDN channels)
     bool p25_running;              // the P25 receiver runs (p25_radio.c)
+    volatile bool p25_follow_pending;
+    volatile uint32_t p25_follow_frequency;
     bool nxdn_running;             // the NXDN receiver runs (nxdn_radio.c)
     bool m17_running;              // the M17 receiver runs (m17_radio.c)
     bool dmrs_running;             // the DMR receiver in software runs (dmr_soft.c)
@@ -124,6 +126,7 @@ void squelch_close(void);
 void receive_on(void);
 void apply_channel(void);
 void tune_channel(const codeplug_channel_t *next, bool valid);
+void p25_follow_apply(void);
 bool rx_noise_busy(void);
 void rx_settle(uint32_t ms);
 void rx_beep_cancel(void);
