@@ -48,6 +48,7 @@
 #include "dmr_compat.h"
 #include "modem.h"
 #include "vocoder.h"
+#include "settings.h"
 #include "radio.h"
 #include "radio_hooks.h"
 #include "imbe.h"
@@ -240,6 +241,14 @@ static void call_begin(void)
     }
 }
 
+// The scale follows the radio's analog RSSI squelch: 0% is always open, 100% is -71 dBm.
+static bool p25_squelch_open(void)
+{
+    int level = (int)((settings.bitfield_options & SETTINGS_P25_SQUELCH_MASK) >> SETTINGS_P25_SQUELCH_SHIFT);
+
+    return (level <= SETTINGS_P25_SQUELCH_MIN) || (radio_signal_dbm() >= (-128 + ((level - 2) * 3)));
+}
+
 // The channel's NAC: a call with another one isn't ours (as CTCSS in FM)
 static bool nac_ours(uint16_t nac)
 {
@@ -269,6 +278,9 @@ static void voice(const uint8_t imbe[18])
     }
     if (call.encrypted) {
         return;
+    }
+    if (!p25_squelch_open()) {
+        memset(out, 0, VOICE_PLAY_SAMPLES * sizeof(*out));
     }
     voice_play_put();
 }

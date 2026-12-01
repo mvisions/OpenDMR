@@ -397,7 +397,8 @@ screen with one more path watched: the **selected path** is the home screen's ch
 
 <img src="manual/en/contact-quicklist.png" alt="Contact quick list">
 
-SK2 + # on a main screen: choose one and press the menu key, it becomes the transmit target at once.
+SK2 + # on a main screen: choose one and press the menu key, it becomes the transmit target at once. On P25 channels,
+the list shows Group Call contacts and the selection sets the channel's transmit talk group.
 
 ### Main menu → Contacts
 
@@ -565,6 +566,7 @@ these settings.**
 | Scan delay, Scan dwell, Scan mode, Scan On Boot | See [7](#7-scanning) |
 | Boot screen | Boot screen and boot melody at power on (off by default: straight to the main screen) |
 | VHF / 220 / UHF Squelch | Default squelch of the channels of each band |
+| P25 Squelch | P25 voice threshold by signal strength; 0% is always open (does not affect trunk following) |
 | PTT latch | One press of the PTT starts transmitting, another one stops; needs the channel's TOT |
 | Allow PC | Off / On / PTT (a private call heard: the PTT calls back) |
 | Default Power | Power of a new channel and of a VFO used the first time (each keeps its own after), and of old channels set to "radio" |

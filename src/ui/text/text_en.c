@@ -131,6 +131,7 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_SQUELCH_VHF] = "VHF Squelch",
     [TEXT_SQUELCH_220] = "220 Squelch",
     [TEXT_SQUELCH_UHF] = "UHF Squelch",
+    [TEXT_SQUELCH_P25] = "P25 Squelch",
     [TEXT_DISPLAY_SCREEN_INVERT] = "Screen",
     [TEXT_OPENGD77] = "OpenGD77",
     [TEXT_TALKAROUND] = "Talkaround",
