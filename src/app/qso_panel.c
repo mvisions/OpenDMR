@@ -41,6 +41,7 @@
 #include "fonts.h"
 #include "icons.h"
 #include "text.h"
+#include "codeplug_text.h"
 #include "radio.h"
 #include "codeplug.h"
 #include "last_heard.h"
@@ -131,7 +132,7 @@ static void look_up(uint32_t id)
 }
 
 static void draw(const dmr_call_t *call, const char *mode, const char *status_item, const char *status_item2,
-                 const char *channel_name, const char *power, const char *tg_right)
+                 const char *channel_name, const char *power, const char *tg_right, const char *detail_name)
 {
     const int32_t x = WIDGET_MARGIN;
     const int32_t width = FB_WIDTH - (2 * WIDGET_MARGIN);
@@ -199,7 +200,7 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
 
     // The caller's lines known
     look_up(call->source);
-    details[DETAIL_NAME] = rest;
+    details[DETAIL_NAME] = (detail_name && detail_name[0]) ? detail_name : rest;
     place[0] = '\0';
     if (info_found && !extra_option(EXTRA_OPTION_HIDE_CALLER_PLACE) && (info.city[0] || info.state[0])) {
         snprintf(place, sizeof(place), "%.47s%s%.45s", info.city, ((info.city[0] && info.state[0]) ? ", " : ""),
@@ -251,15 +252,24 @@ void qso_panel_draw(const dmr_call_t *call, const char *channel_name, uint8_t co
 
     snprintf(ts_text, sizeof(ts_text), "TS%d", call->timeslot + 1);
     snprintf(cc_text, sizeof(cc_text), "CC%u", (unsigned)colour_code);
-    draw(call, "DMR", ts_text, cc_text, channel_name, power, NULL);
+    draw(call, "DMR", ts_text, cc_text, channel_name, power, NULL, NULL);
 }
 
 void qso_panel_draw_p25(const p25_call_t *call, const char *channel_name, const char *power)
 {
     dmr_call_t shown = {.source = call->src, .tg_or_pc = p25_call_tg_or_pc(call)};
+    codeplug_contact_t contact;
+    char group_name[48] = "";
     char nac_text[12];
     char voice[12]; // trunk following: the voice channel's frequency, MHz (5 decimals only when needed)
 
+    if ((call->lco != P25_LCO_UNIT) && (call->tgid != 0)) {
+        int index = codeplug_contact_find(call->tgid, CODEPLUG_CALL_GROUP, 0);
+
+        if ((index > 0) && codeplug_get_contact(index, &contact)) {
+            codeplug_text_name(contact.name, CODEPLUG_NAME_LENGTH, group_name, sizeof(group_name));
+        }
+    }
     snprintf(nac_text, sizeof(nac_text), "NAC %03X", call->nac);
     if (call->voice_freq % 10) {
         snprintf(voice, sizeof(voice), "%lu.%05lu", (unsigned long)(call->voice_freq / 100000),
@@ -268,7 +278,7 @@ void qso_panel_draw_p25(const p25_call_t *call, const char *channel_name, const 
         snprintf(voice, sizeof(voice), "%lu.%04lu", (unsigned long)(call->voice_freq / 100000),
                  (unsigned long)((call->voice_freq % 100000) / 10));
     }
-    draw(&shown, "P25", call->voice_freq ? voice : NULL, NULL, channel_name, power, nac_text);
+    draw(&shown, "P25", call->voice_freq ? voice : NULL, NULL, channel_name, power, nac_text, group_name);
 }
 
 // a call of a mode with callsigns (M17, YSF): src ("" not known yet: the mode's name shown dimmed), to, status_item
@@ -334,5 +344,5 @@ void qso_panel_draw_nxdn(const nxdn_call_t *call, const char *channel_name, cons
     char ran_text[12];
 
     snprintf(ran_text, sizeof(ran_text), "RAN %u", (unsigned)call->ran);
-    draw(&shown, "NXDN", NULL, NULL, channel_name, power, ran_text);
+    draw(&shown, "NXDN", NULL, NULL, channel_name, power, ran_text, NULL);
 }
