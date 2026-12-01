@@ -197,8 +197,9 @@ comes the talk group, with the NAC on the right of its line (e.g. `NAC 293`).
 <a id="p25-trunk-following"></a>**P25 trunk following** (Phase 1, receive only): with Options → Radio options → P25 trunking on, set a P25
 channel to **RX only**, its frequency to the system's control channel, its talk group to the one to listen to and its
 NAC to the system's (`F7E` if unknown). On the control channel the radio reads the band plan and the voice channel
-grants; a grant for that talk group (or, if the channel has an RX group list, for any group in the list) takes it to the voice channel, and at the end of the call (a terminator, or about
-0.4 s without voice) it goes back to the control channel. One talk group only; no registration, no affiliation and no
+grants; a grant for any talk group takes it to the voice channel, and at the end of the call (a terminator, or about
+0.4 s without voice) it goes back to the control channel. To follow only the channel's RX group list (or its talk
+group if it has no list), turn on Options → Radio options → **P25 TG filter**. No registration, no affiliation and no
 transmitting on the system. Standard messages only (vendor grants such as Motorola's are not followed), no Phase 2
 (TDMA). Not while scanning or changing channels; turned off during a call, that call still ends on the control
 channel. Channels and the VFO both work. While the control channel is heard (control data decoded within the last
@@ -580,6 +581,7 @@ these settings.**
 | DMR crc | Off: DMR data CRC errors are ignored |
 | DMR SMS format | The format DMR messages are sent in, see [Messages](#messages) |
 | P25 trunking | Off by default. On: an RX-only P25 channel on a trunked system's control channel follows the calls of its talk group, see [P25 trunk following](#p25-trunk-following) |
+| P25 TG filter | Off by default: trunk following takes any talk group. On: only the channel's RX group list, or its selected talk group if it has no list |
 
 RAS repeaters need `DMR crc = Off`: their LC CRC is computed with a secret key, so the standard check fails on purpose.
 The FEC still runs; only the final CRC check is skipped.

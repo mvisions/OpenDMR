@@ -315,9 +315,12 @@ static bool follow_grant(const p25_group_grant *grant, uint16_t nac)
 {
     uint64_t frequency_hz;
     bool rx_group_configured;
-    bool target_matches = grant_matches_rx_group(grant, &rx_group_configured);
-    if (!rx_group_configured) {
-        target_matches = p25_group_grant_matches_target(grant, tx_tgid);
+    bool target_matches = grant->group_id != 0; // any group, unless the filter is on
+    if (extra_option(EXTRA_OPTION_P25_TRUNK_TG_FILTER)) {
+        target_matches = grant_matches_rx_group(grant, &rx_group_configured);
+        if (!rx_group_configured) {
+            target_matches = p25_group_grant_matches_target(grant, tx_tgid);
+        }
     }
     if (!target_matches || p25_lockouts_has(grant->group_id) ||
         !p25_band_plan_frequency(&band_plan, grant->channel_id, grant->channel_number, &frequency_hz) ||

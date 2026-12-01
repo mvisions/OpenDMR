@@ -492,6 +492,7 @@ typedef enum {
     TEXT_HIDE_FREQUENCY,
     TEXT_ADD_TO_ZONE,
     TEXT_P25_TRUNK_FOLLOW,
+    TEXT_P25_TRUNK_TG_FILTER,
     TEXT_COUNT
 } text_id_t;
 
