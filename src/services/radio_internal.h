@@ -100,6 +100,7 @@ typedef struct {
     volatile bool has_carrier;     // FM: the noise under the squelch level
     volatile bool speaker_open;    // the squelch open: the carrier, and the tone if one is set
     volatile bool is_scanning;     // the UI scans (radio_set_scanning())
+    volatile bool dual_watch;      // the dual watch alternates paths on the one receiver
 
     // The speaker amplifier: on while one of them needs it (the FM broadcast receiver's audio goes straight to it)
     volatile bool audio_needs_amp;     // a received signal plays
