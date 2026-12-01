@@ -416,6 +416,9 @@ static bool watch(uint32_t now)
 // The channel of the screen (ui_screen_t.channel): the path watched
 static const codeplug_channel_t *radio_channel(void)
 {
+    if (paths[current].channel.mode == CODEPLUG_MODE_P25) {
+        p25_radio_set_target(codeplug_p25_nac(&paths[current].channel), (uint16_t)paths[current].talk_group);
+    }
     return &paths[current].channel;
 }
 
