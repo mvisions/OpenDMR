@@ -176,6 +176,10 @@ static bool list_handle_show(const ui_event_t *ev)
             return true;
         }
     }
+    if ((ev->type == UI_EVENT_ROTARY) && (count > 0)) { // the knob moves the selection like ▲ ▼
+        *selected = (((*selected + ev->steps) % count) + count) % count;
+        return true;
+    }
     if (!list.kind->dtmf && (count > 0) && (ui_key_digit(ev->key) >= 0) && (ev->modifiers & UI_MODIFIER_SK2)) {
         if ((ev->type == UI_EVENT_KEY_RELEASE) && !read_at(*selected)) {
             return false;
@@ -307,6 +311,10 @@ static bool actions_handle(const ui_event_t *ev)
     int32_t *selected = ui_state();
     int count = action_count();
 
+    if ((ev->type == UI_EVENT_ROTARY) && (count > 0)) {
+        *selected = (((*selected + ev->steps) % count) + count) % count;
+        return true;
+    }
     if ((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_REPEAT)) {
         if ((ev->key == UI_KEY_DOWN) || (ev->key == UI_KEY_UP)) {
             *selected = (((*selected + ((ev->key == UI_KEY_DOWN) ? 1 : -1)) % count) + count) % count;
