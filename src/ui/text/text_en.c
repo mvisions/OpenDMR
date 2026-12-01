@@ -489,4 +489,5 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_ADD_TO_ZONE] = "Add to zone",
     [TEXT_P25_TRUNK_FOLLOW] = "P25 trunking",
     [TEXT_P25_TRUNK_TG_FILTER] = "P25 TG filter",
+    [TEXT_UI_UNKNOWN_CALLER] = "Unknown",
 };

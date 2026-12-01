@@ -190,6 +190,7 @@ comes the talk group, with the NAC on the right of its line (e.g. `NAC 293`).
   same NAC are received; `F7E` receives them all. It is set in the channel details (on a P25 channel the colour code
   row becomes the NAC; ◀ ▶ step 1, held 0x10).
 - The **talk group** is chosen as in DMR (▶ ◀, typed, contacts); only group calls are sent.
+- During a call, an unrecognized caller is shown as `Unknown` instead of its ID.
 - An encrypted call only shows a lock and is not played. The CPS sees a P25 channel as DMR: **editing that channel in
   the CPS may change its NAC**.
 - Known issues and the technical details: [docs/p25.md](p25.md) (in Chinese).

@@ -493,6 +493,7 @@ typedef enum {
     TEXT_ADD_TO_ZONE,
     TEXT_P25_TRUNK_FOLLOW,
     TEXT_P25_TRUNK_TG_FILTER,
+    TEXT_UI_UNKNOWN_CALLER,
     TEXT_COUNT
 } text_id_t;
 
