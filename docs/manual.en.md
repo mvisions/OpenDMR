@@ -36,7 +36,7 @@ radio info screens is blurred.
 | **Back key** (right, under the screen) | Back / delete a digit. **Long press: home.** On the channel screen a short press goes to the VFO, on the VFO back to the channel |
 | ▲ ▼ | Channel (channel mode), frequency (VFO), move in lists |
 | ◀ ▶ | Change the value of the selected row in lists; on the main screens the talk group (DMR) or the squelch (FM) |
-| Knob | As ▲ ▼ |
+| Knob | As ▲ ▼; in a menu, on a row that has no value to change (a submenu or screen), it moves the selection |
 | SK1, SK2 (side keys) | Alone they have their own function; held with another key they make combinations (below) |
 | PTT | Transmit |
 | Digits, *, # | Channel numbers, frequencies, numbers; shortcuts on the main screens |
