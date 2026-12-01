@@ -314,7 +314,7 @@ static bool grant_matches_target(const p25_group_grant *grant)
     if (!grant->group_id || p25_lockouts_has(grant->group_id)) {
         return false;
     }
-    if (extra_option(EXTRA_OPTION_P25_TRUNK_ALL_TG)) {
+    if (!extra_option(EXTRA_OPTION_P25_TRUNK_TG_FILTER)) {
         return true;
     }
     bool matches = grant_matches_rx_group(grant, &rx_group_configured);

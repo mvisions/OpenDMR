@@ -197,9 +197,9 @@ comes the talk group, with the NAC on the right of its line (e.g. `NAC 293`).
 <a id="p25-trunk-following"></a>**P25 trunk following** (Phase 1, receive only): with Options → Radio options → P25 trunking on, set a P25
 channel to **RX only**, its frequency to the system's control channel, its talk group to the one to listen to and its
 NAC to the system's (`F7E` if unknown). On the control channel the radio reads the band plan and the voice channel
-grants. By default it follows groups in the channel's RX group list, or the selected talk group if no list is
-configured. To follow any group instead, turn on Options → Radio options → **P25 all TG** (off by default); this
-radio-wide option requires P25 trunking on and an RX-only P25 channel or VFO. In either mode, blocked TGs are skipped
+grants. By default it follows every group on the control channel. To follow only the groups in the channel's RX group
+list (or the selected talk group if no list is configured), turn on Options → Radio options → **P25 TG filter**
+(off by default); this radio-wide option requires P25 trunking on and an RX-only P25 channel or VFO. In either mode, blocked TGs are skipped
 (see [Scan lockouts](#scan-lockouts)). At the end of a followed call (a terminator, or about 0.4 s without voice) the
 radio returns to the control channel. Encrypted calls remain silent. No registration, no affiliation and no
 transmitting on the system. Standard messages only (vendor grants such as Motorola's are not followed), no Phase 2
@@ -584,7 +584,7 @@ these settings.**
 | DMR crc | Off: DMR data CRC errors are ignored |
 | DMR SMS format | The format DMR messages are sent in, see [Messages](#messages) |
 | P25 trunking | Off by default. On: an RX-only P25 channel on a trunked system's control channel follows group calls, see [P25 trunk following](#p25-trunk-following) |
-| P25 all TG | Off by default. When P25 trunking is on, follow any non-blocked group on the control channel instead of filtering by RX group list or selected talk group |
+| P25 TG filter | Off by default (every non-blocked group is followed). When on, P25 trunking follows only the RX group list, or the selected talk group if there is no list |
 
 RAS repeaters need `DMR crc = Off`: their LC CRC is computed with a secret key, so the standard check fails on purpose.
 The FEC still runs; only the final CRC check is skipped.

@@ -349,20 +349,20 @@ static const ui_custom_t p25_trunk = {
     .change = p25_trunk_change,
 };
 
-static void p25_trunk_all_format(char *buffer, size_t size)
+static void p25_trunk_filter_format(char *buffer, size_t size)
 {
-    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_P25_TRUNK_ALL_TG) ? TEXT_ON : TEXT_OFF));
+    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_P25_TRUNK_TG_FILTER) ? TEXT_ON : TEXT_OFF));
 }
 
-static void p25_trunk_all_change(int direction, uint8_t modifiers)
+static void p25_trunk_filter_change(int direction, uint8_t modifiers)
 {
     (void)modifiers;
-    extra_option_set(EXTRA_OPTION_P25_TRUNK_ALL_TG, direction > 0);
+    extra_option_set(EXTRA_OPTION_P25_TRUNK_TG_FILTER, direction > 0);
 }
 
-static const ui_custom_t p25_trunk_all = {
-    .format = p25_trunk_all_format,
-    .change = p25_trunk_all_change,
+static const ui_custom_t p25_trunk_filter = {
+    .format = p25_trunk_filter_format,
+    .change = p25_trunk_filter_change,
 };
 
 static const ui_item_t radio_options_items[] = {
@@ -385,7 +385,7 @@ static const ui_item_t radio_options_items[] = {
     {TEXT_DMR_CRC, ICONS_COUNT, UI_ITEM_BIT, &dmr_crc, NULL},
     {TEXT_SMS_FORMAT, ICONS_COUNT, UI_ITEM_CUSTOM, &sms_format_item, NULL},
     {TEXT_P25_TRUNK_FOLLOW, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_trunk, NULL},
-    {TEXT_P25_TRUNK_ALL_TG, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_trunk_all, NULL},
+    {TEXT_P25_TRUNK_TG_FILTER, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_trunk_filter, NULL},
 };
 
 const ui_list_t radio_options = {

@@ -83,6 +83,18 @@ int main(void)
 
     p25_lockouts_load();
     tx_tgid = 42;
+    // The filter is off by default: every group is followed, with or without an RX group list
+    assert(!extra_option(EXTRA_OPTION_P25_TRUNK_TG_FILTER));
+    grant.group_id = 43;
+    assert(grant_matches_target(&grant));
+    group_list_enabled = true;
+    grant.group_id = 44;
+    assert(grant_matches_target(&grant));
+    group_list_enabled = false;
+
+    p25_trunk_filter_change(1, 0);
+    assert(extra_option(EXTRA_OPTION_P25_TRUNK_TG_FILTER));
+    grant.group_id = 42;
     assert(grant_matches_target(&grant));
     grant.group_id = 43;
     assert(!grant_matches_target(&grant));
@@ -94,7 +106,8 @@ int main(void)
     grant.group_id = 44;
     assert(!grant_matches_target(&grant));
 
-    p25_trunk_all_change(1, 0);
+    p25_trunk_filter_change(-1, 0);
+    assert(!extra_option(EXTRA_OPTION_P25_TRUNK_TG_FILTER));
     assert(extra_option(EXTRA_OPTION_P25_TRUNK_FOLLOW));
     assert(grant_matches_target(&grant));
     grant.group_id = UINT16_MAX;
@@ -113,13 +126,12 @@ int main(void)
     grant.group_id = 43;
     assert(grant_matches_target(&grant));
 
-    p25_trunk_all_change(-1, 0);
-    assert(extra_option(EXTRA_OPTION_P25_TRUNK_FOLLOW));
+    p25_trunk_filter_change(1, 0);
     assert(grant_matches_target(&grant));
     grant.group_id = 42;
     assert(!grant_matches_target(&grant));
     group_list_enabled = false;
-    assert(!grant_matches_target(&grant));
+    assert(grant_matches_target(&grant) == false);
     assert(p25_lockouts_remove(true, 0));
     assert(grant_matches_target(&grant));
     puts("P25 trunk talkgroup and lockout integration passed");
