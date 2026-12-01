@@ -165,6 +165,13 @@ static bool change_value(const ui_item_t *item, int direction, uint8_t modifiers
 }
 
 // The left key does something on it: it opens a list or a screen, or it is an action (no value)
+// An item the left / right keys (and the rotary) change in place; others (a screen, an action) have no value
+static bool item_has_value(const ui_item_t *item)
+{
+    return (item->type == UI_ITEM_BIT) || (item->type == UI_ITEM_CHOICE) || (item->type == UI_ITEM_NUMBER) ||
+           ((item->type == UI_ITEM_CUSTOM) && ((const ui_custom_t *)item->target)->change);
+}
+
 static bool item_selectable(const ui_item_t *item)
 {
     switch (item->type) {
@@ -446,6 +453,13 @@ static bool handle(const ui_event_t *ev)
     if (ev->type == UI_EVENT_ROTARY) {
         bool changed = false;
 
+        if (!item_has_value(&l->items[*selected]) && (l->count > 0)) { // a menu row: the rotary moves the selection
+            *selected = (((*selected + ev->steps) % l->count) + l->count) % l->count;
+            if (*selected == 0) {
+                ui_key_beep(SOUND_KEY_FIRST_ITEM);
+            }
+            return true;
+        }
         for (int n = 0; n < ((ev->steps < 0) ? -ev->steps : ev->steps); n++) {
             changed |= change_value(&l->items[*selected], ((ev->steps > 0) ? 1 : -1), ev->modifiers);
         }
