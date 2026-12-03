@@ -151,6 +151,9 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
     char place[96];
     char line[40];
     const char *details[DETAILS];
+    const char *caller_title = callsign;
+    const char *main_text;
+    bool p25_group_title;
     int32_t lx;
 
     s_meter_set_signal(&meter, radio_signal_dbm());
@@ -163,7 +166,7 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
     caller_text(call->source, caller, sizeof(caller));
     if (caller[0] == '\0') {
         if (mode && (strcmp(mode, "P25") == 0)) {
-            snprintf(callsign, sizeof(callsign), "%s", text(TEXT_UI_UNKNOWN_CALLER));
+            caller_title = text(TEXT_UI_UNKNOWN_CALLER);
         } else {
             snprintf(callsign, sizeof(callsign), "%lu", (unsigned long)call->source);
         }
@@ -198,13 +201,25 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
         draw_text_fitted(x, TOP_Y, channel_name, &font_roboto17_bold, width - lx, THEME_COLOUR_TEXT);
     }
 
-    call_font = callsign_font(callsign, width);
-    draw_text(x, CALLSIGN_Y + (font_roboto44_bold.ascent - call_font->ascent), callsign, call_font, FONT_ALIGN_LEFT,
-              THEME_COLOUR_TEXT);
+    details[DETAIL_NAME] = (detail_name && detail_name[0]) ? detail_name : rest;
+    main_text = caller_title;
+    p25_group_title = mode && (strcmp(mode, "P25") == 0) && !private_call;
+    if (p25_group_title) {
+        main_text = (detail_name && detail_name[0]) ? detail_name : line;
+        details[DETAIL_NAME] = caller_title;
+    }
+
+    call_font = callsign_font(main_text, width);
+    if (p25_group_title || (mode && (strcmp(mode, "P25") == 0) && !caller[0])) {
+        draw_text_fitted(x, CALLSIGN_Y + (font_roboto44_bold.ascent - call_font->ascent), main_text, call_font, width,
+                         THEME_COLOUR_TEXT);
+    } else {
+        draw_text(x, CALLSIGN_Y + (font_roboto44_bold.ascent - call_font->ascent), main_text, call_font,
+                  FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
+    }
 
     // The caller's lines known
     look_up(call->source);
-    details[DETAIL_NAME] = (detail_name && detail_name[0]) ? detail_name : rest;
     place[0] = '\0';
     if (info_found && !extra_option(EXTRA_OPTION_HIDE_CALLER_PLACE) && (info.city[0] || info.state[0])) {
         snprintf(place, sizeof(place), "%.47s%s%.45s", info.city, ((info.city[0] && info.state[0]) ? ", " : ""),

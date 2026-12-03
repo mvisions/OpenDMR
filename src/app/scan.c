@@ -33,6 +33,7 @@
 
 #include <string.h>
 #include "settings.h"
+#include "extra_options.h"
 #include "systime.h"
 #include "radio.h"
 #include "dmr.h"
@@ -56,6 +57,8 @@
 // floor: the HR_C7000 found the DMR sync 100 to 300 ms after the retune (measured, 50 mW a metre away)
 #define DIGITAL_STEP_MS 50
 #define SIGNAL_WAIT_MS  400
+#define P25_TRUNK_STEP_MS 1000
+#define P25_CONTROL_MS  10000
 #define STAR_HOLD_MS    5000 // * held on a paused one: it stays there until the release or the long press
 #define SIGNAL_RISE     8    // raw steps (about dB): the floor moved 76 - 82 from one frequency to another
 #define FLOOR_WEIGHT    8    // the floor: a moving average of the steps without a signal
@@ -63,10 +66,25 @@
 enum { MODE_HOLD, MODE_PAUSE, MODE_STOP }; // settings.scan_mode_pause
 enum { STATE_SCANNING, STATE_SHORT_PAUSED, STATE_PAUSED };
 
-uint32_t scan_dwell_ms(scan_kind_t kind)
+uint32_t scan_dwell_ms(scan_kind_t kind, bool rx_only)
 {
     uint32_t step = TIMESLOT_MS + (settings.scan_step_time * TIMESLOT_MS);
 
+    if (kind == SCAN_P25) {
+        switch (extra_options_p25_scan_speed()) {
+            case 1:
+                return 250;
+            case 2:
+                return 500;
+            case 3:
+                return 1000;
+            default:
+                break;
+        }
+        if (rx_only && extra_option(EXTRA_OPTION_P25_TRUNK_FOLLOW) && step < P25_TRUNK_STEP_MS) {
+            return P25_TRUNK_STEP_MS;
+        }
+    }
     if (kind == SCAN_ANALOG) {
         return step;
     }
@@ -88,14 +106,18 @@ static bool found(const scan_t *scan, scan_kind_t kind, uint32_t now)
 }
 
 // DMR / P25 while the step runs: the signal over the floor keeps the step for its sync
-static void signal_check(scan_t *scan)
+static void signal_check(scan_t *scan, scan_kind_t kind)
 {
     uint16_t samples;
     uint8_t peak = radio_scan_peak(&samples);
 
     if (!scan->waiting && (samples > 0) && (scan->floor != 0) && (peak >= (scan->floor + SIGNAL_RISE))) {
         scan->waiting = true;
-        scan->due_ms = scan->step_ms + SIGNAL_WAIT_MS;
+        uint32_t signal_due = scan->step_ms + SIGNAL_WAIT_MS;
+        if (kind != SCAN_P25 || scan->dwell_ms < P25_TRUNK_STEP_MS ||
+            (int32_t)(signal_due - scan->due_ms) > 0) {
+            scan->due_ms = signal_due;
+        }
     }
 }
 
@@ -121,6 +143,8 @@ void scan_moved(scan_t *scan, uint32_t dwell_ms)
     scan->dwell_ms = dwell_ms;
     scan->due_ms = scan->step_ms + dwell_ms;
     scan->waiting = false;
+    scan->trunk_control = false;
+    scan->trunk_call = false;
 }
 
 void scan_start(scan_t *scan, uint32_t dwell_ms, int direction)
@@ -166,17 +190,37 @@ bool scan_tick(scan_t *scan, scan_kind_t kind)
     if (scan->move_now) { // locked out with *: away from its signal now
         scan->move_now = false;
         scan->state = STATE_SCANNING;
-        return true;
+        return kind != SCAN_P25 || radio_p25_scan_move(true);
     }
     if (kind == SCAN_P25) {
         p25_call_t call;
+        bool current = p25_radio_call_is_current();
+        bool following = current && p25_radio_following_call();
+
+        if (following) {
+            scan->trunk_control = true;
+            scan->trunk_call = true;
+            scan->state = STATE_PAUSED;
+            return false;
+        }
+        if (scan->trunk_call) {
+            scan->trunk_call = false;
+            scan->due_ms = now + (settings.scan_delay * 1000U);
+        } else if (!scan->trunk_control && current && p25_radio_control_heard()) {
+            scan->trunk_control = true;
+            scan->state = STATE_SHORT_PAUSED;
+            scan->due_ms = now + P25_CONTROL_MS;
+        }
+        if (scan->trunk_control) {
+            return ((int32_t)(now - scan->due_ms) >= 0) && radio_p25_scan_move(false);
+        }
         if (p25_radio_call_is_current() && p25_radio_call(&call) && call.active && call.lco != P25_LCO_UNIT &&
             p25_lockouts_has(call.tgid)) {
-            return true;
+            return radio_p25_scan_move(false);
         }
     }
     if (digital && (scan->state == STATE_SCANNING)) {
-        signal_check(scan);
+        signal_check(scan, kind);
     }
     if ((scan->state == STATE_SCANNING) && ((now - scan->step_ms) >= SETTLE_MS) && found(scan, kind, now)) {
         scan->state = STATE_SHORT_PAUSED;
@@ -206,7 +250,7 @@ bool scan_tick(scan_t *scan, scan_kind_t kind)
     if (digital && (scan->state == STATE_SCANNING)) {
         floor_update(scan);
     }
-    return true;
+    return kind != SCAN_P25 || radio_p25_scan_move(false);
 }
 
 scan_key_t scan_key(scan_t *scan, const ui_event_t *ev)
@@ -251,6 +295,9 @@ scan_key_t scan_key(scan_t *scan, const ui_event_t *ev)
         return SCAN_KEY_USED;
     }
     if ((ev->key == UI_KEY_UP) && (ev->modifiers == 0)) {
+        if (scan->trunk_control || p25_radio_following_call()) {
+            scan->move_now = true;
+        }
         scan->due_ms = systime_get_ms();
         return SCAN_KEY_USED;
     }

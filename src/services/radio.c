@@ -49,6 +49,7 @@
 #include "radio_fsm.h"
 #include "radio_internal.h"
 #include "p25_radio.h"
+#include "extra_options.h"
 
 #define RADIO_TASK_PRIORITY 4
 #define SCAN_SAMPLE_MS      5 // scanning a digital channel: the signal read this often (radio_scan_peak())
@@ -369,6 +370,7 @@ void radio_set_channel(const codeplug_channel_t *new_channel)
     bool valid = (new_channel != NULL);
 
     taskENTER_CRITICAL();
+    rs.p25_scan_advancing = false;
     if ((valid != rs.has_requested) || (valid && (memcmp(&rs.requested, new_channel, sizeof(rs.requested)) != 0))) {
         if (valid) {
             memcpy(&rs.requested, new_channel, sizeof(rs.requested));
@@ -377,6 +379,7 @@ void radio_set_channel(const codeplug_channel_t *new_channel)
         rs.channel_gen++;
         rs.has_new_channel = true;
         rs.p25_follow_pending = false;
+        rs.p25_follow_voice = false;
     }
     taskEXIT_CRITICAL();
     if (rs.has_new_channel) {
@@ -458,11 +461,39 @@ bool radio_channel_is_dmr(void)
 bool radio_p25_follow_allowed(void)
 {
     codeplug_channel_t channel;
-    return (!rs.is_scanning || rs.dual_watch) && radio_get_channel(&channel) && channel.mode == CODEPLUG_MODE_P25 &&
+    return (!rs.is_scanning || rs.dual_watch || extra_option(EXTRA_OPTION_P25_TRUNK_FOLLOW)) &&
+           radio_get_channel(&channel) && channel.mode == CODEPLUG_MODE_P25 &&
            (channel.flag4 & FLAG4_RX_ONLY);
 }
 
-bool radio_p25_follow_frequency(uint32_t frequency)
+bool radio_p25_scan_move(bool force)
+{
+    bool allowed;
+    taskENTER_CRITICAL();
+    allowed = force || !rs.p25_follow_voice;
+    if (allowed) {
+        rs.p25_scan_advancing = true;
+    }
+    taskEXIT_CRITICAL();
+    return allowed;
+}
+
+void radio_p25_control_context(uint32_t *control, uint32_t *generation)
+{
+    *control = rs.channel.rx_freq;
+    *generation = rs.applied_generation;
+}
+
+bool radio_p25_control_is_current(uint32_t control, uint32_t generation)
+{
+    bool current;
+    taskENTER_CRITICAL();
+    current = control != 0 && rs.has_requested && rs.requested.rx_freq == control && rs.channel_gen == generation;
+    taskEXIT_CRITICAL();
+    return current;
+}
+
+bool radio_p25_follow_frequency(uint32_t control, uint32_t generation, uint32_t frequency)
 {
     if (!codeplug_frequency_is_valid(frequency) || !radio_p25_follow_allowed() || !rs.p25_running ||
         rs.is_transmitting || rs.has_new_channel) {
@@ -471,13 +502,16 @@ bool radio_p25_follow_frequency(uint32_t frequency)
 
     taskENTER_CRITICAL();
     if (!rs.has_requested || rs.requested.mode != CODEPLUG_MODE_P25 || !(rs.requested.flag4 & FLAG4_RX_ONLY) ||
-        (rs.is_scanning && !rs.dual_watch) || rs.is_transmitting || rs.has_new_channel) {
+        rs.requested.rx_freq != control || rs.channel_gen != generation || rs.p25_scan_advancing ||
+        (rs.is_scanning && !rs.dual_watch && !extra_option(EXTRA_OPTION_P25_TRUNK_FOLLOW)) ||
+        rs.is_transmitting || rs.has_new_channel) {
         taskEXIT_CRITICAL();
         return false;
     }
     rs.p25_follow_frequency = frequency;
     rs.p25_follow_generation = rs.channel_gen;
     rs.p25_follow_pending = true;
+    rs.p25_follow_voice = (frequency != control);
     taskEXIT_CRITICAL();
     radio_wake();
     return true;

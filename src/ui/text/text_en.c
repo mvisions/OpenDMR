@@ -164,6 +164,7 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_BUTTONS] = "Buttons",
     [TEXT_LEDS] = "LEDs",
     [TEXT_SCAN_DWELL_TIME] = "Scan dwell",
+    [TEXT_P25_SCAN_SPEED] = "P25 scan speed",
     [TEXT_BATTERY_CALIBRATION] = "Batt. Cal",
     [TEXT_LOW] = "Low",
     [TEXT_HIGH] = "High",

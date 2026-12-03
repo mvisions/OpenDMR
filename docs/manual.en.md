@@ -190,7 +190,10 @@ comes the talk group, with the NAC on the right of its line (e.g. `NAC 293`).
   same NAC are received; `F7E` receives them all. It is set in the channel details (on a P25 channel the colour code
   row becomes the NAC; ◀ ▶ step 1, held 0x10).
 - The **talk group** is chosen as in DMR (▶ ◀, typed, contacts); only group calls are sent.
-- During a call, an unrecognized caller is shown as `Unknown` instead of its ID.
+- During a call, an unrecognized caller is shown as `Unknown` instead of its ID. A language file can translate this
+  with `TEXT_UI_UNKNOWN_CALLER`; when it has no translation, the built-in English text is used.
+- The P25 call panel shows the talk group contact name in large text, or the TG number when no name is available, with
+  the caller below it.
 - An encrypted call only shows a lock and is not played. The CPS sees a P25 channel as DMR: **editing that channel in
   the CPS may change its NAC**.
 - Known issues and the technical details: [docs/p25.md](p25.md) (in Chinese).
@@ -202,8 +205,9 @@ grants; a grant for any talk group takes it to the voice channel, and at the end
 0.4 s without voice) it goes back to the control channel. To follow only the channel's RX group list (or its talk
 group if it has no list), turn on Options → Radio options → **P25 TG filter**. No registration, no affiliation and no
 transmitting on the system. Standard messages only (vendor grants such as Motorola's are not followed), no Phase 2
-(TDMA). Not while scanning or changing channels; turned off during a call, that call still ends on the control
-channel. Channels and the VFO both work. While the control channel is heard (control data decoded within the last
+(TDMA). Channels and the VFO both work, including during scanning as described in [Scanning](#7-scanning). Changing
+channels interrupts following; turned off during a call, that call still ends on the control channel. While the
+control channel is heard (control data decoded within the last
 second) `CC` shows before the NAC on the talk group line; no `CC`: the frequency or the NAC is wrong, or the signal is
 too weak. During a call followed, the status bar shows the voice channel's frequency (e.g. `432.5000`).
 
@@ -347,8 +351,15 @@ While transmitting:
   skipped, not the shared frequency;
   its TG is listed under Scan lockouts and can be unlocked there. These TG lockouts apply to trunk following and scanning, not ordinary conventional reception. They apply to the same TG number on every P25 system. A TG is
   excluded even when it later carries speech; up to 32 temporary and 32 permanent TGs can be stored.
-- Radio options: Scan delay (how long it stays), Scan dwell (the time on each channel / frequency), Scan mode (Hold /
-  Pause / Stop), Scan On Boot.
+- Radio options: Scan delay (how long it stays), Scan dwell (the time on each channel / frequency), P25 scan speed
+  (Global / 250 ms / 500 ms / 1 s), Scan mode (Hold / Pause / Stop), Scan On Boot. Global uses Scan dwell; the
+  other P25 values override it only while scanning P25.
+- Experimental P25 trunk scanning: enable P25 trunking and use RX-only P25 VFO or saved channels with the appropriate
+  NAC. The scan waits approximately 1 second per RX-only P25 frequency to find control data; wide VFO searches are slow.
+  A decoded control channel is monitored for 10 seconds, then the scan continues if no call is followed. A
+  followed call is kept until it ends, then the scan continues after Scan delay; this takes precedence over Scan mode.
+  **▲** skips the current control or call. The band plan may take longer than 10 seconds to arrive, so calls can be
+  missed; scanning a wide VFO range can also miss control channels. This requires testing on a real system.
 - DMR, P25 and NXDN channels take at least 50 ms each; where the signal strength rises over the noise, the scan waits up to
   0.4 s for the DMR sync (P25: a data unit), then up to 3 s for the audio, so it also stops in the middle of a call.
 
@@ -450,8 +461,13 @@ dBm (large), S meter, frequency and mode. * shows the raw signal and noise readi
 - Knob or ◀ ▶: 100 kHz steps; **#** / **\***: seek up / down; digits: a frequency (`999` = 99.9 MHz, `1071` =
   107.1 MHz);
 - Menu key: squelch on / off (muted when there is no station);
+- **SK2 + #**: restart the FM receiver at the current frequency, without resetting the radio or its calibration;
 - Back key, SK1 or PTT: leave (the receiver off). The frequency and the squelch are kept; turned off on this screen,
   the radio starts on it again.
+
+If `FM I2C ERROR` appears, communication with the FM receiver failed. The signal reading is unavailable; if a tuning
+command failed, the frequency is also shown as `--.-`. Try tuning again, or leave and reopen FM radio. The error is
+also recorded in the debug log.
 
 ### Firmware info
 

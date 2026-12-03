@@ -72,7 +72,7 @@ bool p25_lockout_ui_event(const ui_event_t *ev)
         (security_secured() || lock_screen_is_keypad_locked() || !home_screen())) {
         swallow_star |= pending_star;
         pending_star = false;
-        choosing = false;
+                    choosing = false;
         ui_set_overlay(NULL);
     }
     if (key && ev->key == swallow_key) {
@@ -106,8 +106,10 @@ bool p25_lockout_ui_event(const ui_event_t *ev)
                     sound_play(SOUND_ERROR);
                 } else {
                     p25_radio_skip_tgid(selected_tgid);
-                    channel_screen_skip_current();
-                    vfo_screen_skip_current();
+                    if (!p25_radio_following_call()) {
+                        channel_screen_skip_current();
+                        vfo_screen_skip_current();
+                    }
                                     choosing = false;
                     swallow_key = UI_KEY_GREEN;
                     ui_set_overlay(NULL);

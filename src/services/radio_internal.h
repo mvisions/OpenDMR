@@ -75,6 +75,7 @@ typedef struct {
     codeplug_channel_t requested;
     volatile bool has_requested;    // a channel given (radio_set_channel(), not NULL)
     volatile uint32_t channel_gen;  // counts the channels given: a request is refused once it changed
+    uint32_t applied_generation;   // generation copied by apply_channel()
     volatile bool has_new_channel;  // a channel given, not applied yet
     volatile bool ptt_down;         // the PTT's level (radio_transmit())
     volatile bool tx_without_tones; // no start / end tones nor MDC1200 (a DTMF sequence)
@@ -85,6 +86,8 @@ typedef struct {
     bool dmr_running;              // the modem and the FD6818 in DMR (DMR, P25, NXDN channels)
     bool p25_running;              // the P25 receiver runs (p25_radio.c)
     volatile bool p25_follow_pending;
+    volatile bool p25_follow_voice;
+    volatile bool p25_scan_advancing;
     volatile uint32_t p25_follow_frequency;
     volatile uint32_t p25_follow_generation;
     bool nxdn_running;             // the NXDN receiver runs (nxdn_radio.c)

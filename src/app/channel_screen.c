@@ -374,7 +374,7 @@ static scan_kind_t scan_kind(void)
 
 static uint32_t scan_dwell(void)
 {
-    return scan_dwell_ms(scan_kind());
+    return scan_dwell_ms(scan_kind(), (channel.flag4 & FLAG4_RX_ONLY) != 0);
 }
 
 static bool scan_skipped(int at)

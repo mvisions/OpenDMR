@@ -103,6 +103,7 @@
 
 #define FLAG2_TIMESLOT_2       0x40
 #define FLAG4_BANDWIDTH_25K    0x02
+#define FLAG4_RX_ONLY          0x04 // services/radio_internal.h
 #define VFO_STEP_SHIFT         4
 
 // Layout of drawVfoScreen(), LCD pixels
@@ -462,7 +463,7 @@ static scan_kind_t scan_kind(void)
 
 static uint32_t scan_dwell(void)
 {
-    return scan_dwell_ms(scan_kind());
+    return scan_dwell_ms(scan_kind(), (vfo()->flag4 & FLAG4_RX_ONLY) != 0);
 }
 
 int vfo_screen_scanning(void)

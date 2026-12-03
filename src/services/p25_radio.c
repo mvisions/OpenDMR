@@ -98,8 +98,9 @@ static int tap_n;
 
 static p25_call_t call;
 static volatile uint32_t control_frequency;
+static uint32_t control_generation;
 static volatile bool retune_reset;
-static bool trunk_follow_enabled; // an RX-only channel, not scanning (dual watch is fine): may follow grants (the option decides)
+static bool trunk_follow_enabled; // an RX-only channel may follow grants (the option decides)
 static volatile bool following_call;
 static volatile uint16_t skip_tgid;
 static volatile TickType_t tsdu_at; // the last TSDU decoded with trunk following on
@@ -225,7 +226,7 @@ static void call_end(void)
     following_call = false;
     voice_play_end(); // what is queued played out, then the speaker off
     if (restore_control && control_frequency != 0) {
-        radio_p25_follow_frequency(control_frequency);
+        radio_p25_follow_frequency(control_frequency, control_generation, control_frequency);
     }
     call_publish();
 }
@@ -329,7 +330,7 @@ static bool follow_grant(const p25_group_grant *grant, uint16_t nac)
     }
     uint32_t frequency = (uint32_t)(frequency_hz / 10);
     if (!codeplug_frequency_is_valid(frequency) || (frequency == control_frequency) ||
-        !radio_p25_follow_frequency(frequency)) {
+        !radio_p25_follow_frequency(control_frequency, control_generation, frequency)) {
         return false;
     }
 
@@ -688,7 +689,9 @@ bool p25_radio_heard_within(uint32_t ms)
 void p25_radio_start(void)
 {
     p25_band_plan_reset(&band_plan);
-    control_frequency = radio_rx_frequency();
+    uint32_t frequency;
+    radio_p25_control_context(&frequency, &control_generation);
+    control_frequency = frequency;
     trunk_follow_enabled = radio_p25_follow_allowed(); // dual watch included (radio.c)
     following_call = false;
     retune_reset = false;
@@ -713,7 +716,7 @@ bool p25_radio_following_call(void)
 
 bool p25_radio_call_is_current(void)
 {
-    return control_frequency != 0 && control_frequency == radio_rx_frequency();
+    return radio_p25_control_is_current(control_frequency, control_generation);
 }
 
 void p25_radio_stop(void)

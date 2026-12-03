@@ -118,6 +118,25 @@ void extra_options_set_aprs_via(uint8_t via)
     }
 }
 
+uint8_t extra_options_p25_scan_speed(void)
+{
+    return (uint8_t)((block.bits & EXTRA_OPTION_P25_SCAN_SPEED_MASK) >> 25);
+}
+
+void extra_options_set_p25_scan_speed(uint8_t speed)
+{
+    uint32_t bits;
+
+    if (speed > 3) {
+        speed = 0;
+    }
+    bits = (block.bits & ~EXTRA_OPTION_P25_SCAN_SPEED_MASK) | ((uint32_t)speed << 25);
+    if (bits != block.bits) {
+        block.bits = bits;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
+}
+
 uint8_t extra_options_theme(void)
 {
     return block.theme;

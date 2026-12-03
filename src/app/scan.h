@@ -63,6 +63,8 @@ typedef struct {
     uint8_t floor; // DMR / P25: the signal strength of the steps without a signal (0: not known yet)
     bool star_held; // * pressed on a paused one: its release (short) or its long press decides; it stays there
     bool move_now;  // locked out with *: on at once, whatever the signal does (Hold would keep it there)
+    bool trunk_control;
+    bool trunk_call;
 } scan_t;
 
 // Nuisance delete: the channels (their numbers) and VFO frequencies skipped with * while a scan stood on them; left
@@ -91,8 +93,8 @@ uint32_t scan_skip_frequency(int index);
 void scan_skip_remove(int index);
 void scan_skip_clear(void);
 
-// The time on a channel or frequency before moving on: the step time, DMR and P25 at least DIGITAL_STEP_MS
-uint32_t scan_dwell_ms(scan_kind_t kind);
+// The time on a channel or frequency before moving on, including the longer RX-only P25 trunk search
+uint32_t scan_dwell_ms(scan_kind_t kind, bool rx_only);
 // The screen is on the first one; starts the screen's timer. direction: 1 up, -1 down
 void scan_start(scan_t *scan, uint32_t dwell_ms, int direction);
 void scan_stop(scan_t *scan);

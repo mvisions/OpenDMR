@@ -241,6 +241,7 @@ void apply_channel(void)
     taskENTER_CRITICAL();
     memcpy(&next, &rs.requested, sizeof(next));
     valid = rs.has_requested;
+    rs.applied_generation = rs.channel_gen;
     rs.has_new_channel = false;
     taskEXIT_CRITICAL();
     tune_channel(&next, valid);
@@ -453,7 +454,12 @@ static void RAM_CODE add_sample(uint8_t signal)
 
 void radio_set_scanning(bool on)
 {
+    taskENTER_CRITICAL();
     rs.is_scanning = on;
+    if (!on) {
+        rs.p25_scan_advancing = false;
+    }
+    taskEXIT_CRITICAL();
 }
 
 bool radio_is_scanning(void)

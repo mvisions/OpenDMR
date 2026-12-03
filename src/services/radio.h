@@ -52,7 +52,10 @@ bool radio_channel_is_dmr(void);
 int radio_band_of(uint32_t frequency); // the band of the settings' squelch defaults: 0 VHF, 1 220 MHz, 2 UHF
 // P25 trunk following is available only on an RX-only P25 channel. Retunes are applied by the radio task.
 bool radio_p25_follow_allowed(void);
-bool radio_p25_follow_frequency(uint32_t frequency);
+void radio_p25_control_context(uint32_t *control, uint32_t *generation);
+bool radio_p25_control_is_current(uint32_t control, uint32_t generation);
+bool radio_p25_follow_frequency(uint32_t control, uint32_t generation, uint32_t frequency);
+bool radio_p25_scan_move(bool force);
 
 /* Transmitting with the PTT */
 
