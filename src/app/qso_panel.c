@@ -175,9 +175,13 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
 
     caller_text(call->source, caller, sizeof(caller));
     if (caller[0] == '\0') {
-        snprintf(callsign, sizeof(callsign), "%lu", (unsigned long)call->source);
+        if (mode && (strcmp(mode, "P25") == 0)) {
+            snprintf(callsign, sizeof(callsign), "%s", text(TEXT_UI_UNKNOWN_CALLER));
+        } else {
+            snprintf(callsign, sizeof(callsign), "%lu", (unsigned long)call->source);
+        }
         rest[0] = '\0';
-        id[0] = '\0'; // the number is already the large line
+        id[0] = '\0';
     } else {
         split_callsign(caller, callsign, sizeof(callsign), rest, sizeof(rest));
         snprintf(id, sizeof(id), "%lu", (unsigned long)call->source);
