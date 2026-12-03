@@ -51,6 +51,7 @@
 #include "modem.h"
 #include "systime.h"
 #include "vocoder.h"
+#include "ambe.h"
 #include "radio.h"
 #include "radio_hooks.h"
 #include "p25_phy.h"
@@ -64,6 +65,7 @@
 #include "dmr_compat.h"
 #include "voice_play.h"
 #include "afrx.h"
+#include "nxdn_scrambler.h"
 
 #define PCM_FRAMES     16   // 320 ms of decoded voice
 #define PLAY_START     4    // frames queued before the playback starts: they come 4 at a time every 80 ms (an NXDN
@@ -121,6 +123,14 @@ volatile uint32_t nxdn_tx_source;       // 0 the mic; 1 the AMBE frames of the f
 volatile uint32_t nxdn_tx_stats[4];     // calls, frames, encoder frames, underruns (the last call's)
 
 static nxdn_call_t call;
+static uint8_t call_cipher;
+static uint8_t call_key_id;
+static bool channel_scrambler_enabled;
+static uint16_t channel_scrambler_key;
+static uint8_t channel_scrambler_key_id = CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT;
+static nxdn_scrambler_t scrambler;
+static uint8_t frame_keystream[NXDN_SCRAMBLER_BITS_PER_FRAME];
+static bool frame_keystream_valid;
 static bool ignored; // the call on the air is not for us (another unit called, another RAN)
 static TickType_t last_voice;
 static volatile TickType_t heard_at;
@@ -163,12 +173,28 @@ static void call_publish(void)
 
 static uint32_t rx_voice_logged; // voice frames of the call in the delay log (p25_radio.c)
 
+static void channel_scrambler_update(void)
+{
+    codeplug_channel_t channel;
+
+    channel_scrambler_enabled = radio_get_channel(&channel) && codeplug_nxdn_scrambler_enabled(&channel);
+    if (channel_scrambler_enabled) {
+        channel_scrambler_key = codeplug_nxdn_scrambler_key(&channel);
+        channel_scrambler_key_id = codeplug_nxdn_scrambler_key_id(&channel);
+    } else {
+        channel_scrambler_key = 0;
+        channel_scrambler_key_id = CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT;
+    }
+}
+
 static void call_begin(void)
 {
     if (!call.active) {
         rx_voice_logged = 0;
         memset(&call, 0, sizeof(call));
         call.active = true;
+        call_cipher = 0;
+        call_key_id = 0;
         last_voice = xTaskGetTickCount(); // the timeout from now: a VCALL comes a frame before the voice (else poll()
                                           // ended the call at once with the last call's time, 2026-11-20)
         vocoderReset();
@@ -181,6 +207,11 @@ static void call_begin(void)
 static void call_end(void)
 {
     call.active = false;
+    call_cipher = 0;
+    call_key_id = 0;
+    channel_scrambler_enabled = false;
+    channel_scrambler_key = 0;
+    channel_scrambler_key_id = CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT;
     voice_play_end(); // what is queued played out, then the speaker off
     memset(&super, 0, sizeof(super));
     call_publish();
@@ -213,11 +244,15 @@ static void message(const uint8_t *msg, int len, uint8_t ran)
     call.src = src;
     call.dst = dst;
     call.ran = ran;
+    if (((msg[0] & 0x3F) == NXDN_MSG_VCALL) && (len >= 8)) {
+        call_cipher = (uint8_t)(msg[7] >> 6);
+        call_key_id = (uint8_t)(msg[7] & 0x3F);
+    }
 }
 
 /* ---- the voice ---- */
 
-static void voice(const uint8_t ambe[9])
+static void voice(const uint8_t ambe[9], unsigned slot)
 {
     int16_t *out = voice_play_frame();
     if (!out) { // the playback fell behind: the newest frame dropped
@@ -227,7 +262,21 @@ static void voice(const uint8_t ambe[9])
     memcpy(nxdn_vch_log[nxdn_vch_log_n % VCH_LOG], ambe, 9);
     nxdn_vch_log_n++;
     uint32_t t0 = systime_get_us();
-    vocoderDecodeFrame(ambe, out);
+    if (frame_keystream_valid && (call_cipher == 1) && channel_scrambler_enabled &&
+        (call_key_id == channel_scrambler_key_id) && (channel_scrambler_key != 0) && (slot < 4)) {
+        uint8_t d49[49];
+
+        (void)ambe_decode_frame(ambe, d49);
+        for (unsigned i = 0; i < NXDN_SCRAMBLER_BITS_PER_SLOT; i++) {
+            d49[i] ^= frame_keystream[(slot * NXDN_SCRAMBLER_BITS_PER_SLOT) + i];
+        }
+        uint8_t descrambled[9];
+
+        ambe_encode_frame(d49, descrambled);
+        vocoderDecodeFrame(descrambled, out);
+    } else {
+        vocoderDecodeFrame(ambe, out);
+    }
     uint32_t took = systime_get_us() - t0;
     if (nxdn_tap_source == 1) {
         tap_put(out, VOICE_PLAY_SAMPLES);
@@ -253,6 +302,17 @@ static void on_frame(void *ctx, const nxdn_frame_t *f)
     }
     heard = true;
     heard_at = xTaskGetTickCount();
+    channel_scrambler_update();
+    frame_keystream_valid = false;
+    if (f->lich_ok && channel_scrambler_enabled && (channel_scrambler_key != 0)) {
+        if (f->sacch_ok && ((f->sacch_sr >> 6) == 3)) {
+            nxdn_scrambler_reset(&scrambler, channel_scrambler_key);
+        }
+        for (unsigned i = 0; i < NXDN_SCRAMBLER_BITS_PER_FRAME; i++) {
+            frame_keystream[i] = nxdn_scrambler_next(&scrambler);
+        }
+        frame_keystream_valid = true;
+    }
     if (f->sacch_ok) {
         nxdn_radio_stats.sacch_ok++;
         // another RAN than the channel's (0: any): not ours, nothing of it taken
@@ -305,7 +365,7 @@ static void on_frame(void *ctx, const nxdn_frame_t *f)
         }
         for (int k = 0; k < 4; k++) {
             if (f->halves & (1u << (k / 2))) {
-                voice(f->vch[k]);
+                voice(f->vch[k], (unsigned)k);
             }
         }
     }
@@ -446,6 +506,12 @@ static void rx_init(void)
     nxdn_rx_init(&rx, on_frame, NULL);
     memset(&super, 0, sizeof(super));
     memset(&call, 0, sizeof(call));
+    call_cipher = 0;
+    call_key_id = 0;
+    channel_scrambler_enabled = false;
+    channel_scrambler_key = 0;
+    channel_scrambler_key_id = CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT;
+    frame_keystream_valid = false;
     vocoderReset();
     ignored = false;
 }
@@ -485,7 +551,7 @@ static void poll(void)
                 play_index = 0;
             }
             flash_read(nxdn_play_address + (9 * play_index++), ambe, 9);
-            voice(ambe);
+            voice(ambe, (unsigned)k);
         }
         last_voice = xTaskGetTickCount();
         play_next += pdMS_TO_TICKS(80);
