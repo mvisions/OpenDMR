@@ -126,6 +126,38 @@ static const ui_custom_t scan_dwell = {
     .change = scan_dwell_change,
 };
 
+static void p25_scan_speed_format(char *buffer, size_t size)
+{
+    switch (extra_options_p25_scan_speed()) {
+        case 1:
+            snprintf(buffer, size, "250ms");
+            break;
+        case 2:
+            snprintf(buffer, size, "500ms");
+            break;
+        case 3:
+            snprintf(buffer, size, "1s");
+            break;
+        default:
+            snprintf(buffer, size, "Global");
+            break;
+    }
+}
+
+static void p25_scan_speed_change(int direction, uint8_t modifiers)
+{
+    uint8_t speed = extra_options_p25_scan_speed();
+
+    (void)modifiers;
+    speed = (uint8_t)CLAMP(speed + direction, 0, 3);
+    extra_options_set_p25_scan_speed(speed);
+}
+
+static const ui_custom_t p25_scan_speed = {
+    .format = p25_scan_speed_format,
+    .change = p25_scan_speed_change,
+};
+
 static const text_id_t scan_modes[SCAN_MODES] = {TEXT_HOLD, TEXT_PAUSE, TEXT_STOP};
 
 static const ui_choice_t scan_mode = {
@@ -312,6 +344,7 @@ static const ui_item_t radio_options_items[] = {
     {TEXT_DMR_FILTER_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &capture_timeout, NULL},
     {TEXT_SCAN_DELAY, ICONS_COUNT, UI_ITEM_NUMBER, &scan_delay, NULL},
     {TEXT_SCAN_DWELL_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &scan_dwell, NULL},
+    {TEXT_P25_SCAN_SPEED, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_scan_speed, NULL},
     {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &scan_mode, NULL},
     {TEXT_SCAN_ON_BOOT, ICONS_COUNT, UI_ITEM_BIT, &scan_on_boot, NULL},
     {TEXT_BOOT_SCREEN, ICONS_COUNT, UI_ITEM_BIT, &boot_screen, NULL},

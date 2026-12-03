@@ -344,8 +344,9 @@ While transmitting:
   frequency), Zone skip / All skip (a channel, from the codeplug: also those set in the CPS or the channel details),
   and the P25 talk groups locked out of trunk following (`P25 TG …`, Temp or Saved).
   The menu key on a row unlocks it, the last row unlocks them all.
-- Radio options: Scan delay (how long it stays), Scan dwell (the time on each channel / frequency), Scan mode (Hold /
-  Pause / Stop), Scan On Boot.
+- Radio options: Scan delay (how long it stays), Scan dwell (the time on each channel / frequency), P25 scan speed
+  (Global / 250 ms / 500 ms / 1 s), Scan mode (Hold / Pause / Stop), Scan On Boot. Global uses Scan dwell; the
+  other P25 values override it only while scanning P25.
 - DMR, P25 and NXDN channels take at least 50 ms each; where the signal strength rises over the noise, the scan waits up to
   0.4 s for the DMR sync (P25: a data unit), then up to 3 s for the audio, so it also stops in the middle of a call.
 
@@ -571,7 +572,7 @@ these settings.**
 |---|---|
 | Band Limits | Off / On (amateur bands) / CPS (as set in the CPS) |
 | Filter time | After a DMR talk group is heard, only that one is heard for this long |
-| Scan delay, Scan dwell, Scan mode, Scan On Boot | See [7](#7-scanning) |
+| Scan delay, Scan dwell, P25 scan speed, Scan mode, Scan On Boot | See [7](#7-scanning) |
 | Boot screen | Boot screen and boot melody at power on (off by default: straight to the main screen) |
 | VHF / 220 / UHF Squelch | Default squelch of the channels of each band |
 | PTT latch | One press of the PTT starts transmitting, another one stops; needs the channel's TOT |
