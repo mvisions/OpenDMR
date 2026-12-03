@@ -40,6 +40,7 @@
 #include "radio.h"
 #include "radio_hooks.h"
 #include "fm_broadcast.h"
+#include "debug_log.h"
 
 // Registers
 #define REG_CTRL    0x02
@@ -77,6 +78,7 @@
 
 #define CRYSTAL_START_MS 500 // datasheet: 0.5 s after enabling, before the volume and the tune
 #define AMP_START_MS     75  // the amplifier on before the sound (voice_play.c): no click
+#define CHIP_ATTEMPTS    3
 
 #define RDS_GROUP_PS        0 // programme service name
 #define RDS_GROUP_TEXT      2 // radio text
@@ -113,13 +115,23 @@ static TickType_t rds_last_tick;
 
 static bool chip_write(uint8_t reg, uint16_t value)
 {
-    return rda5807_write(reg, value);
+    for (int i = 0; i < CHIP_ATTEMPTS; i++) {
+        if (rda5807_write(reg, value)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool chip_read(uint8_t reg, uint16_t *value)
 {
     *value = 0;
-    return rda5807_read(reg, value);
+    for (int i = 0; i < CHIP_ATTEMPTS; i++) {
+        if (rda5807_read(reg, value)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void chip_wait_crystal(void)
@@ -273,12 +285,17 @@ static uint16_t ctrl(void)
     return CTRL_ON | (muted ? 0 : CTRL_DMUTE);
 }
 
-void fm_broadcast_mute(bool mute)
+bool fm_broadcast_mute(bool mute)
 {
     if (is_on && (mute != muted)) {
+        uint16_t value = CTRL_ON | (mute ? 0 : CTRL_DMUTE) | (seeking ? seek_bits : 0);
+
+        if (!chip_write(REG_CTRL, value)) {
+            return false;
+        }
         muted = mute;
-        chip_write(REG_CTRL, ctrl() | (seeking ? seek_bits : 0)); // a seek up goes on up
     }
+    return true;
 }
 
 bool fm_broadcast_start(uint16_t start_frequency)
@@ -287,38 +304,62 @@ bool fm_broadcast_start(uint16_t start_frequency)
         return false;
     }
     muted = true; // until the amplifier has started
-    chip_write(REG_CTRL, ctrl());
+    if (!chip_write(REG_CTRL, ctrl())) {
+        goto failed;
+    }
     chip_wait_crystal();
-    chip_write(REG_VOLUME, VOLUME_VALUE);
+    if (!chip_write(REG_VOLUME, VOLUME_VALUE)) {
+        goto failed;
+    }
     is_on = true;
     seeking = false;
-    fm_broadcast_tune(start_frequency);
-    fm_broadcast_pause(false);
+    if (!fm_broadcast_tune(start_frequency) || !fm_broadcast_pause(false)) {
+        goto failed;
+    }
     return true;
+
+failed:
+    audio_amplifier(false);
+    if (!chip_write(REG_CTRL, 0x0000)) {
+        debug_log("FM receiver power down failed");
+    }
+    is_on = false;
+    seeking = false;
+    return false;
 }
 
 // The amplifier on, then the sound; the sound off, then the amplifier (the caller sets the squelch's mute after)
-void fm_broadcast_pause(bool pause)
+bool fm_broadcast_pause(bool pause)
 {
     if (!is_on) {
-        return;
+        return true;
     }
     if (pause) {
-        fm_broadcast_mute(true);
+        bool ok = fm_broadcast_mute(true);
+
         audio_amplifier(false);
+        return ok;
     } else {
         audio_amplifier(true);
         vTaskDelay(pdMS_TO_TICKS(AMP_START_MS));
-        fm_broadcast_mute(false);
+        if (!fm_broadcast_mute(false)) {
+            audio_amplifier(false);
+            return false;
+        }
     }
+    return true;
 }
 
 void fm_broadcast_stop(void)
 {
     if (is_on) {
-        fm_broadcast_mute(true);
+        if (!fm_broadcast_mute(true)) {
+            debug_log("FM receiver mute failed on stop");
+        }
         audio_amplifier(false);
-        chip_write(REG_CTRL, 0x0000); // powered down
+        if (!chip_write(REG_CTRL, 0x0000)) {
+            debug_log("FM receiver power down failed");
+        }
         is_on = false;
         seeking = false;
     }
@@ -329,7 +370,7 @@ bool fm_broadcast_is_on(void)
     return is_on;
 }
 
-void fm_broadcast_tune(uint16_t to)
+bool fm_broadcast_tune(uint16_t to)
 {
     if (to < FM_BROADCAST_FREQ_MIN) {
         to = FM_BROADCAST_FREQ_MAX;
@@ -337,40 +378,48 @@ void fm_broadcast_tune(uint16_t to)
         to = FM_BROADCAST_FREQ_MIN;
     }
     if (seeking) {
-        chip_write(REG_CTRL, ctrl()); // stops the seek
+        if (!chip_write(REG_CTRL, ctrl())) {
+            return false;
+        }
         seeking = false;
+    }
+    if (!chip_write(REG_CHANNEL, ((to - FM_BROADCAST_FREQ_MIN) << CHANNEL_SHIFT) | CHANNEL_TUNE)) {
+        return false;
     }
     frequency = to;
     rds_clear();
-    chip_write(REG_CHANNEL, ((to - FM_BROADCAST_FREQ_MIN) << CHANNEL_SHIFT) | CHANNEL_TUNE);
+    return true;
 }
 
-void fm_broadcast_seek(bool up)
+bool fm_broadcast_seek(bool up)
 {
-    seek_bits = CTRL_SEEK | (up ? CTRL_SEEKUP : 0);
-    chip_write(REG_CTRL, ctrl() | seek_bits); // the chip wraps at the band edges
+    uint16_t bits = CTRL_SEEK | (up ? CTRL_SEEKUP : 0);
+
+    if (!chip_write(REG_CTRL, ctrl() | bits)) {
+        return false;
+    }
+    seek_bits = bits;
     seeking = true;
     rds_clear();
+    return true;
 }
 
-void fm_broadcast_get_status(fm_broadcast_status_t *status)
+bool fm_broadcast_get_status(fm_broadcast_status_t *status)
 {
     uint16_t chip_status = 0;
     uint16_t rssi = 0;
-    bool read = chip_read(REG_STATUS, &chip_status);
 
-    chip_read(REG_RSSI, &rssi);
-
+    if (!chip_read(REG_STATUS, &chip_status) || !chip_read(REG_RSSI, &rssi)) {
+        return false;
+    }
     if (seeking) {
-        if (!read) {
-            seeking = false; // no chip: the seek never ends otherwise
-        } else {
-            frequency = FM_BROADCAST_FREQ_MIN + (chip_status & STATUS_CHAN); // follows the seek, kept at its end
-            if (chip_status & STATUS_STC) {
-                chip_write(REG_CTRL, ctrl());
-                seeking = false;
+        if (chip_status & STATUS_STC) {
+            if (!chip_write(REG_CTRL, ctrl())) {
+                return false;
             }
+            seeking = false;
         }
+        frequency = FM_BROADCAST_FREQ_MIN + (chip_status & STATUS_CHAN);
     }
 
     status->frequency = frequency;
@@ -378,4 +427,5 @@ void fm_broadcast_get_status(fm_broadcast_status_t *status)
     status->station = ((rssi & RSSI_FM_TRUE) != 0);
     status->stereo = ((chip_status & STATUS_ST) != 0);
     status->seeking = seeking;
+    return true;
 }

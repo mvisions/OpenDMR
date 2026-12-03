@@ -33,7 +33,7 @@
  *
  *   rotary, LEFT / RIGHT: 100 kHz steps; # / *: seek up / down; digits: a frequency (999 is 99.9 MHz, 1071 107.1 MHz);
  *   left key: squelch on / off (muted when the receiver finds no station); right key, SK1 or PTT: back (the receiver
- *   off). The frequency and the squelch are saved (CUSTOM_DATA_TYPE_FM_STATE; the main firmware kept them until
+ *   off); SK2 + #: restart the FM receiver. The frequency and the squelch are saved (CUSTOM_DATA_TYPE_FM_STATE; the main firmware kept them until
  *   power off only) when the screen is left and at power off. So is "playing": switched off on this screen, the
  *   radio starts on it again (fm_radio_was_playing()).
  *
@@ -61,6 +61,7 @@
 #include "fm_radio.h"
 #include "radio.h"
 #include "sound.h"
+#include "debug_log.h"
 
 #define POLL_MS          20 // RDS: a group every 88 ms, the chip keeps the last one only
 #define STATUS_EVERY     15 // polls: the status every 300 ms
@@ -145,25 +146,69 @@ static char digits[DIGITS_MAX + 1];
 static int digit_count = 0;
 static int polls = 0;
 static fm_broadcast_status_t status;
+static bool status_valid = false;
+static bool command_error = false;
+static bool io_error = false;
+static bool io_error_logged = false;
 
 // Reads the receiver; true when something shown changed
 static bool update(void)
 {
     fm_broadcast_status_t now;
-    bool changed;
+    bool valid = fm_broadcast_get_status(&now);
+    bool error = command_error || !valid;
+    bool changed = (status_valid != valid);
 
-    fm_broadcast_get_status(&now);
-    changed = (memcmp(&now, &status, sizeof(now)) != 0);
-    status = now;
-    frequency = status.frequency;
-    fm_broadcast_mute(squelch && (status.seeking || !status.station));
+    if (valid) {
+        changed |= (memcmp(&now, &status, sizeof(now)) != 0);
+        status = now;
+        frequency = status.frequency;
+        if (!command_error && !fm_broadcast_mute(squelch && (status.seeking || !status.station))) {
+            error = true;
+        }
+    }
+    status_valid = valid;
+    if (io_error != error) {
+        io_error = error;
+        changed = true;
+        if (error && !io_error_logged) {
+            debug_log("FM I2C error");
+            io_error_logged = true;
+        }
+    }
     return changed;
+}
+
+static void command_result(bool ok)
+{
+    command_error = !ok;
+    if (!ok) {
+        debug_log("FM I2C command failed");
+        ui_key_beep(SOUND_ERROR);
+    }
 }
 
 static void tune(uint16_t to)
 {
     digit_count = 0;
-    fm_broadcast_tune(to);
+    command_result(fm_broadcast_tune(to));
+}
+
+static void reset_receiver(void)
+{
+    digit_count = 0;
+    fm_broadcast_stop();
+    status_valid = false;
+    command_error = !fm_broadcast_start(frequency);
+    if (command_error) {
+        debug_log("FM receiver restart failed");
+        sound_play(SOUND_ERROR);
+        ui_notify_text(TEXT_ERROR, "FM I2C", UI_NOTICE_ERROR, 2000);
+    } else {
+        status.frequency = frequency;
+        io_error_logged = false;
+        ui_notify_text(TEXT_UI_OK, "FM reset", UI_NOTICE_OK, 1500);
+    }
 }
 
 // The digits typed so far as a frequency: 3 digits (87.0 - 99.9 MHz) or 4 starting with 1 (100.0 - 108.0 MHz);
@@ -213,16 +258,20 @@ static void enter(void *arg)
         digit_count = 0;
     }
     polls = 0;
+    command_error = false;
+    io_error = false;
+    io_error_logged = false;
+    status_valid = false;
     load();
     interrupted = false;
     heard = radio_channel_busy(); // busy already (a squelch always open): no call
-    if (fm_broadcast_is_on()) {
-        fm_broadcast_pause(false); // back after a call
-    } else if (!fm_broadcast_start(frequency)) {
+    if (!(fm_broadcast_is_on() ? fm_broadcast_pause(false) : fm_broadcast_start(frequency))) {
+        debug_log("FM I2C start or resume failed");
         sound_play(SOUND_ERROR); // no receiver
         ui_pop();
         return;
     }
+    status.frequency = frequency;
     playing = true;
     save();
     power_off_save_register(save); // the last frequency, and "playing", kept when switched off here
@@ -243,7 +292,9 @@ static void stop(void)
 static void leave(void)
 {
     if (interrupted) {
-        fm_broadcast_pause(true);
+        if (!fm_broadcast_pause(true)) {
+            debug_log("FM I2C pause failed");
+        }
     } else {
         stop();
     }
@@ -315,13 +366,16 @@ static bool handle(const ui_event_t *ev)
             if (ev->key == UI_KEY_PTT) {
                 ui_pop();
                 return false;
+            } else if ((ev->key == UI_KEY_HASH) && ((ev->modifiers & UI_MODIFIER_SK2) != 0) &&
+                       (ev->type == UI_EVENT_KEY_PRESS)) {
+                reset_receiver();
             } else if ((ev->key == UI_KEY_GREEN) && (ev->type == UI_EVENT_KEY_PRESS)) {
                 squelch = !squelch;
             } else if ((ev->key == UI_KEY_LEFT) || (ev->key == UI_KEY_RIGHT)) {
                 tune(frequency + ((ev->key == UI_KEY_RIGHT) ? 1 : -1));
             } else if (((ev->key == UI_KEY_HASH) || (ev->key == UI_KEY_STAR)) && (ev->type == UI_EVENT_KEY_PRESS)) {
                 digit_count = 0;
-                fm_broadcast_seek(ev->key == UI_KEY_HASH);
+                command_result(fm_broadcast_seek(ev->key == UI_KEY_HASH));
             } else if ((ui_key_digit(ev->key) >= 0) && (ev->type == UI_EVENT_KEY_PRESS)) {
                 enter_digit(ui_key_digit(ev->key));
             } else {
@@ -388,8 +442,10 @@ static void draw_dial(uint16_t at)
             draw_text(x, DIAL_Y + 14, label, &font_roboto12, FONT_ALIGN_CENTER, THEME_COLOUR_TEXT_DIM);
         }
     }
-    draw_fill_rect(x0 + ((((int32_t)at - FM_BROADCAST_FREQ_MIN) * width) / span) - 1, DIAL_Y - 4, 3, 18,
-                   THEME_COLOUR_ACCENT);
+    if (!command_error) {
+        draw_fill_rect(x0 + ((((int32_t)at - FM_BROADCAST_FREQ_MIN) * width) / span) - 1, DIAL_Y - 4, 3, 18,
+                       THEME_COLOUR_ACCENT);
+    }
 }
 
 // "-62 dBm" and the segments, as high as its digits (roboto17: 12 rows from 4 below the top), lit in the receive
@@ -402,11 +458,15 @@ static void draw_signal(void)
     const int32_t segment = (FB_WIDTH - WIDGET_MARGIN - bar_x - ((SIGNAL_SEGMENTS - 1) * SIGNAL_GAP)) / SIGNAL_SEGMENTS;
     const int32_t lit = CLAMP((dbm - SIGNAL_DBM_NONE) / SIGNAL_DB_SEGMENT, 0, SIGNAL_SEGMENTS);
 
-    snprintf(reading, sizeof(reading), "%ld dBm", (long)dbm);
+    if (status_valid && !command_error) {
+        snprintf(reading, sizeof(reading), "%ld dBm", (long)dbm);
+    } else {
+        snprintf(reading, sizeof(reading), "-- dBm");
+    }
     draw_text(WIDGET_MARGIN, SIGNAL_Y, reading, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_SECOND);
     for (int32_t i = 0; i < SIGNAL_SEGMENTS; i++) {
         draw_fill_rect(bar_x + (i * (segment + SIGNAL_GAP)), SIGNAL_Y + 4, segment, 12,
-                       (i < lit) ? THEME_COLOUR_RX : THEME_COLOUR_OFF);
+                       (status_valid && !command_error && (i < lit)) ? THEME_COLOUR_RX : THEME_COLOUR_OFF);
     }
 }
 
@@ -416,12 +476,13 @@ static void draw(void)
     status_bar_data_t bar = {0};
     const font_t *big = &font_roboto44_bold;
 
-    bar.state = (status.station ? STATUS_BAR_RECEIVING : STATUS_BAR_IDLE);
-    bar.signal_bars = CLAMP((status.rssi - RSSI_BAR_OFFSET) / RSSI_BAR_STEP, 0, ICONS_SIGNAL_BARS);
+    bar.state = (status_valid && !command_error && status.station ? STATUS_BAR_RECEIVING : STATUS_BAR_IDLE);
+    bar.signal_bars = (status_valid && !command_error) ?
+                      CLAMP((status.rssi - RSSI_BAR_OFFSET) / RSSI_BAR_STEP, 0, ICONS_SIGNAL_BARS) : 0;
     bar.item1 = "FM";
     bar.item1_bold = true;
     status_bar_draw(&bar);
-    if (status.stereo) {
+    if (status_valid && !command_error && status.stereo) {
         icons_draw(STEREO_X, (WIDGET_STATUS_BAR_HEIGHT - ICONS_SIZE) / 2, ICONS_STEREO, THEME_COLOUR_RX);
     }
 
@@ -430,7 +491,11 @@ static void draw(void)
         snprintf(buffer, sizeof(buffer), "%s_", digits);
         draw_text(FB_WIDTH / 2, FREQ_Y, buffer, big, FONT_ALIGN_CENTER, THEME_COLOUR_ACCENT);
     } else {
-        snprintf(buffer, sizeof(buffer), "%d.%d", status.frequency / 10, status.frequency % 10);
+        if (command_error) {
+            snprintf(buffer, sizeof(buffer), "--.-");
+        } else {
+            snprintf(buffer, sizeof(buffer), "%d.%d", status.frequency / 10, status.frequency % 10);
+        }
 
         int32_t w = font_text_width(big, buffer) + 6 + font_text_width(&font_roboto20, "MHz");
         int32_t x =
@@ -440,7 +505,10 @@ static void draw(void)
                   THEME_COLOUR_TEXT_LABEL);
     }
 
-    if (status.seeking) {
+    if (io_error) {
+        snprintf(buffer, sizeof(buffer), "FM I2C %s", text(TEXT_ERROR));
+        draw_text(FB_WIDTH / 2, NAME_Y, buffer, &font_roboto22, FONT_ALIGN_CENTER, THEME_COLOUR_WARNING);
+    } else if (status.seeking) {
         draw_text(FB_WIDTH / 2, NAME_Y, text(TEXT_UI_SEEKING), &font_roboto22, FONT_ALIGN_CENTER, THEME_COLOUR_WARNING);
     } else if (fm_broadcast_rds_name()[0] != '\0') {
         draw_text(FB_WIDTH / 2, NAME_Y, fm_broadcast_rds_name(), &font_roboto22, FONT_ALIGN_CENTER, THEME_COLOUR_RX);
@@ -448,7 +516,9 @@ static void draw(void)
 
     draw_signal();
     draw_dial(status.frequency);
-    draw_wrapped(TEXT_Y, fm_broadcast_rds_text(), &font_roboto17, THEME_COLOUR_TEXT_SECOND);
+    if (!io_error) {
+        draw_wrapped(TEXT_Y, fm_broadcast_rds_text(), &font_roboto17, THEME_COLOUR_TEXT_SECOND);
+    }
     draw_text(FB_WIDTH / 2, HINT_Y, text(TEXT_UI_FM_HINT), &font_roboto17, FONT_ALIGN_CENTER, THEME_COLOUR_TEXT_DIM);
 
     snprintf(buffer, sizeof(buffer), "%s %s", text(TEXT_SQUELCH), text(squelch ? TEXT_ON : TEXT_OFF));

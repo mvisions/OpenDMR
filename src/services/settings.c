@@ -69,7 +69,7 @@ static void restore_defaults(settings_t *s)
     s->timezone = 64;                  // SETTINGS_TIMEZONE_UTC
     s->beep_options = 0x01 | 0x02;     // BEEP_TX_START | BEEP_TX_STOP
     s->vfo_sweep_settings = (6 << 12) | (14 << 7) | 86; // the last of the 7 steps, noise floor 14, gain 86
-    s->bitfield_options = (1UL << 4);  // BIT_SETTINGS_UPDATED
+    s->bitfield_options = (1UL << 4) | (SETTINGS_P25_SQUELCH_DEFAULT << SETTINGS_P25_SQUELCH_SHIFT);
     s->user_power = 4100;
     s->dual_watch_path[0] = -1;        // VFO A and VFO B
     s->dual_watch_path[1] = -2;
@@ -120,7 +120,7 @@ static void restore_defaults(settings_t *s)
     } while (0)
 #define CHECK(field, low, high) CHECK_IF(field, IN(settings.field, (low), (high)))
 
-#define BITS_KNOWN       0x07FFFFFFUL // bitfield_options: BIT_x up to 26 (10: the dual watch, dual_watch.c; #176)
+#define BITS_KNOWN       (0x07FFFFFFUL | SETTINGS_P25_SQUELCH_MASK) // bits 27..31: P25 squelch
 #define TIMEZONE_MASK    0x7F         // menus.c: quarters of an hour from UTC - 64, -12 h .. +14 h
 #define TIMEZONE_MIN     (64 - (12 * 4))
 #define TIMEZONE_MAX     (64 + (14 * 4))
@@ -182,6 +182,14 @@ static bool check_ranges(void)
         CHECK_IF(vfo_scan_high[vfo], scan_limit_ok(settings.vfo_scan_high[vfo]));
     }
     CHECK_IF(bitfield_options, (settings.bitfield_options & ~BITS_KNOWN) == 0); // all set: the forced 10 W too
+    uint32_t p25_squelch =
+        (settings.bitfield_options & SETTINGS_P25_SQUELCH_MASK) >> SETTINGS_P25_SQUELCH_SHIFT;
+    if (!IN(p25_squelch, SETTINGS_P25_SQUELCH_MIN, SETTINGS_P25_SQUELCH_MAX)) {
+        settings.bitfield_options =
+            (settings.bitfield_options & ~SETTINGS_P25_SQUELCH_MASK) |
+            (SETTINGS_P25_SQUELCH_DEFAULT << SETTINGS_P25_SQUELCH_SHIFT);
+        fixed = true;
+    }
     CHECK_IF(aprs_beaconing_settings_part1[0], aprs);
     CHECK_IF(aprs_beaconing_settings_part1[1], aprs);
     CHECK_IF(aprs_beaconing_settings_part2, aprs);

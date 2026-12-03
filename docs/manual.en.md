@@ -451,6 +451,7 @@ dBm (large), S meter, frequency and mode. * shows the raw signal and noise readi
 - Knob or ◀ ▶: 100 kHz steps; **#** / **\***: seek up / down; digits: a frequency (`999` = 99.9 MHz, `1071` =
   107.1 MHz);
 - Menu key: squelch on / off (muted when there is no station);
+- **SK2 + #**: restart the FM receiver without losing the tuned frequency;
 - Back key, SK1 or PTT: leave (the receiver off). The frequency and the squelch are kept; turned off on this screen,
   the radio starts on it again.
 
@@ -576,6 +577,7 @@ these settings.**
 | Scan delay, Scan dwell, P25 scan speed, Scan mode, Scan On Boot | See [7](#7-scanning) |
 | Boot screen | Boot screen and boot melody at power on (off by default: straight to the main screen) |
 | VHF / 220 / UHF Squelch | Default squelch of the channels of each band |
+| P25 Squelch | P25 voice threshold by signal strength; starts at 30%, 0% is always open (does not affect trunk following) |
 | PTT latch | One press of the PTT starts transmitting, another one stops; needs the channel's TOT |
 | Allow PC | Off / On / PTT (a private call heard: the PTT calls back) |
 | Default Power | Power of a new channel and of a VFO used the first time (each keeps its own after), and of old channels set to "radio" |
