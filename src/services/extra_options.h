@@ -43,6 +43,7 @@
 // bit 5: P25 trunk following on RX-only P25 channels (develop only, never released): now a channel's own setting
 // (codeplug_channel_p25_trunk()); radios that ran it may have it set, so not reused
 #define EXTRA_OPTION_HIDE_FREQUENCY_DW   (1UL << 6) // hidden in dual watch only (bit 4 clear; #252)
+#define EXTRA_OPTION_P25_SCAN_SPEED_MASK (3UL << 25) // 0: global dwell, 1: 250 ms, 2: 500 ms, 3: 1 s
 
 // APRS "Send via" (aprs_via in the block)
 #define APRS_VIA_AFSK 0u
@@ -77,6 +78,8 @@ uint8_t extra_options_aprs_via(void);                     // APRS_VIA_AFSK / DMR
 void extra_options_set_aprs_via(uint8_t via);             // saved at once
 uint32_t extra_options_aprs_dmr_gateway(void);            // 24 bit DMR ID, default when unset
 void extra_options_set_aprs_dmr_gateway(uint32_t id);     // saved at once
+uint8_t extra_options_p25_scan_speed(void); // 0: global dwell, 1: 250 ms, 2: 500 ms, 3: 1 s
+void extra_options_set_p25_scan_speed(uint8_t speed);
 void extra_options_keep_block(uint32_t sector_address, uint8_t *sector); // a CPS sector write keeps the block
 
 #endif
