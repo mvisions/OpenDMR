@@ -1,13 +1,14 @@
 /*
  * Host test:
  * cc -std=c11 -Wall -Wextra -Werror -Itools/fm_broadcast/test_include -Isrc/services -Isrc/drivers \
- *   tools/fm_broadcast/test_fm_broadcast.c src/services/fm_broadcast.c -o /tmp/test_fm_broadcast
+ *   tools/fm_broadcast/test_fm_broadcast.c src/services/fm_broadcast.c src/services/fm_rds.c -o /tmp/test_fm_broadcast
  * /tmp/test_fm_broadcast
  */
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include "FreeRTOS.h"
 #include "fm_broadcast.h"
 
@@ -19,7 +20,9 @@ static int writes;
 static uint16_t chip_frequency;
 static uint16_t chip_status;
 static uint16_t chip_rssi = (50u << 9) | 0x100;
+static uint16_t chip_rds[4];
 static bool amplifier;
+static int log_lines;
 
 bool rda5807_write(uint8_t reg, uint16_t value)
 {
@@ -40,7 +43,13 @@ bool rda5807_read(uint8_t reg, uint16_t *value)
         fail_read_count--;
         return false;
     }
-    *value = reg == 0x0a ? chip_status : chip_rssi;
+    if (reg == 0x0a) {
+        *value = chip_status;
+    } else if (reg >= 0x0c && reg <= 0x0f) {
+        *value = chip_rds[reg - 0x0c];
+    } else {
+        *value = chip_rssi;
+    }
     return true;
 }
 
@@ -52,6 +61,7 @@ void debug_log_line(const char *file, int line, const char *format, ...)
     (void)file;
     (void)line;
     (void)format;
+    log_lines++;
 }
 
 int main(void)
@@ -61,6 +71,21 @@ int main(void)
 
     assert(fm_broadcast_start(901));
     assert(amplifier && chip_frequency == 901);
+
+    chip_status = 0x8000;
+    chip_rds[1] = 0x2000;
+    chip_rds[2] = 0x4142;
+    chip_rds[3] = 0x4344;
+    for (int reg = 0x0b; reg <= 0x0f; reg++) {
+        fail_read_reg = reg;
+        fail_read_count = 3;
+        assert(!fm_broadcast_poll_rds());
+        assert(fm_broadcast_rds_text()[0] == '\0');
+    }
+    assert(log_lines == 1);
+    assert(fm_broadcast_poll_rds());
+    assert(strcmp(fm_broadcast_rds_text(), "ABCD") == 0);
+    chip_status = 0;
 
     fail_write_reg = 0x03;
     fail_write_count = 3;

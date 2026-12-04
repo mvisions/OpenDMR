@@ -131,7 +131,7 @@ py tools\release\make_release.py --publish    # 再建 GitHub Release（tag v<�
 |---|---|
 | 自己写的文件（文件头只有 `Copyright (C) 2026 Junqiang Shi, VA3BPF / BG8AM`：`src/` 的绝大部分，包括写着 `After OpenDM32 ...` 的重写文件）、`tools/` | BSD 式许可，第 4 条：**商用须经 Junqiang Shi（VA3BPF）书面同意** |
 | 从 OpenGD77 搬来的代码（`src/dmr/hr_c7000.*`、`src/dmr/codec.*`、`src/dmr/dmr*.c/h`、`src/services/hotspot.c`、`src/hal/util.h`，文件头保留原作者） | OpenGD77 的 BSD 式许可，**第 4 条禁止商业用途** |
-| 部分取自 OpenDM32 的文件（`src/graphics/font_cjk.c`、`src/services/fm_broadcast.c`、`src/services/debug.c`，版权人 OpenDM32 contributors + Junqiang Shi） | 同上，**禁止商业用途** |
+| 部分取自 OpenDM32 的文件（`src/graphics/font_cjk.c`、`src/services/fm_broadcast.c`、`src/services/fm_rds.c`、`src/services/debug.c`，版权人 OpenDM32 contributors + Junqiang Shi） | 同上，**禁止商业用途** |
 | `src/startup/crt0.S` | C-SKY 的启动文件，无许可声明 |
 | `src/graphics/fonts/roboto*.c`、`src/ui/text/text*` | 生成的数据（字体见下；文字表来自 OpenGD77 的语言文件） |
 | `src/freertos/` | FreeRTOS，MIT |

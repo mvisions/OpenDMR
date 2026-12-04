@@ -40,6 +40,7 @@
 #include "radio.h"
 #include "radio_hooks.h"
 #include "fm_broadcast.h"
+#include "fm_rds.h"
 #include "debug_log.h"
 
 // Registers
@@ -80,10 +81,6 @@
 #define AMP_START_MS     75  // the amplifier on before the sound (voice_play.c): no click
 #define CHIP_ATTEMPTS    3
 
-#define RDS_GROUP_PS        0 // programme service name
-#define RDS_GROUP_TEXT      2 // radio text
-#define RDS_VERSION_B       0x0800
-#define RDS_CARRIAGE_RETURN 0x0D // end of the radio text
 #define RDS_SAME_GROUP_MS   60   // the same blocks again sooner: the group read twice (a group every 88 ms)
 
 static bool is_on = false;
@@ -92,24 +89,9 @@ static uint16_t seek_bits = 0; // CTRL_SEEK and its direction while seeking
 static bool muted = false;
 static uint16_t frequency = 999;
 
-// RDS name: 4 segments of 2 characters, sent in turn 0, 1, 2, 3; stations scroll text through it. A turn is taken
-// when its 4 segments came in order, each the same as in the turn before (block D, the characters, has no error flag
-// on the RDA5807M); then the whole name is shown, else the last one stays. A name changing within a turn, a wrong
-// character or a lost group spoils that turn only: no name mixing two (counted per segment, they were mixed). The radio
-// text shown, and the last character received at each place.
-#define RDS_NAME_SEGMENTS 4
-#define RDS_NAME_ALL      ((1U << RDS_NAME_SEGMENTS) - 1)
-
-static char rds_name[FM_BROADCAST_RDS_NAME + 1];
-static char rds_name_heard[FM_BROADCAST_RDS_NAME]; // each segment as last received
-static uint8_t rds_name_got;                       // bit n: segment n came in this turn
-static bool rds_name_same;                         // this turn's segments so far as in the turn before
-static int rds_name_last_segment = RDS_NAME_SEGMENTS - 1;
-static char rds_text[FM_BROADCAST_RDS_TEXT + 1];
-static char rds_text_candidate[FM_BROADCAST_RDS_TEXT];
-static int rds_text_ab = -1;
 static uint16_t rds_last_blocks[4];
 static TickType_t rds_last_tick;
+static bool rds_io_error_logged;
 
 /* The chip */
 
@@ -146,89 +128,30 @@ static void audio_amplifier(bool on)
 
 /* RDS */
 
-static void rds_clear(void)
-{
-    memset(rds_name, 0, sizeof(rds_name));
-    memset(rds_name_heard, 0, sizeof(rds_name_heard));
-    rds_name_got = 0;
-    rds_name_same = false;
-    rds_name_last_segment = RDS_NAME_SEGMENTS - 1;
-    memset(rds_text, 0, sizeof(rds_text));
-    memset(rds_text_candidate, 0, sizeof(rds_text_candidate));
-    rds_text_ab = -1;
-}
-
-static uint8_t rds_char(uint8_t c)
-{
-    return ((c < 0x20) || (c > 0x7E)) ? ' ' : c; // RDS characters outside ASCII: not drawn
-}
-
-// A name segment; true when a new name is shown
-static bool rds_name_segment(int segment, uint8_t c1, uint8_t c2)
-{
-    char *heard = &rds_name_heard[segment * 2];
-    char c[2] = {(char)rds_char(c1), (char)rds_char(c2)};
-    bool turn_done;
-
-    if (segment <= rds_name_last_segment) { // a new turn
-        rds_name_got = 0;
-        rds_name_same = true;
-    }
-    if (segment != (rds_name_last_segment + 1) % RDS_NAME_SEGMENTS) {
-        rds_name_same = false; // a segment lost
-    }
-    rds_name_last_segment = segment;
-    if (memcmp(heard, c, 2) != 0) {
-        rds_name_same = false;
-        memcpy(heard, c, 2);
-    }
-    rds_name_got |= (uint8_t)(1U << segment);
-
-    turn_done = (segment == (RDS_NAME_SEGMENTS - 1));
-    if (!turn_done || !rds_name_same || (rds_name_got != RDS_NAME_ALL) ||
-        (memcmp(rds_name, rds_name_heard, FM_BROADCAST_RDS_NAME) == 0)) {
-        return false;
-    }
-    memcpy(rds_name, rds_name_heard, FM_BROADCAST_RDS_NAME);
-    return true;
-}
-
-// Puts a received radio text character at its place: an empty place shows it at once, a shown one changes when the new
-// character comes twice; true when the text shown changed
-static bool rds_put(char *shown, char *candidate, int at, uint8_t c)
-{
-    if (c == RDS_CARRIAGE_RETURN) {
-        bool changed = (shown[at] != 0);
-
-        shown[at] = 0;
-        return changed;
-    }
-    c = rds_char(c);
-    if ((shown[at] == 0) || ((candidate[at] == c) && (shown[at] != c))) {
-        bool changed = (shown[at] != c);
-
-        shown[at] = (char)c;
-        candidate[at] = (char)c;
-        return changed;
-    }
-    candidate[at] = (char)c;
-    return false;
-}
-
 bool fm_broadcast_poll_rds(void)
 {
     uint16_t status = 0;
     uint16_t errors = 0;
     uint16_t block[4];
-    bool changed = false;
 
-    if (!is_on || seeking || !chip_read(REG_STATUS, &status) || ((status & STATUS_RDSR) == 0)) {
+    if (!is_on || seeking) {
         return false;
     }
-    chip_read(REG_RSSI, &errors);
-    for (int i = 0; i < 4; i++) {
-        chip_read(REG_RDS_A + i, &block[i]);
+    if (!chip_read(REG_STATUS, &status)) {
+        goto read_failed;
     }
+    if ((status & STATUS_RDSR) == 0) {
+        return false;
+    }
+    if (!chip_read(REG_RSSI, &errors)) {
+        goto read_failed;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (!chip_read(REG_RDS_A + i, &block[i])) {
+            goto read_failed;
+        }
+    }
+    rds_io_error_logged = false;
     if (errors & RSSI_BLERB) {
         return false; // the group type is not certain
     }
@@ -241,41 +164,24 @@ bool fm_broadcast_poll_rds(void)
     memcpy(rds_last_blocks, block, sizeof(block));
     rds_last_tick = now;
 
-    uint8_t group = block[1] >> 12;
+    return fm_rds_decode(block);
 
-    if (group == RDS_GROUP_PS) {
-        changed |= rds_name_segment(block[1] & 0x03, block[3] >> 8, block[3] & 0xFF); // 2 characters in block D
-    } else if (group == RDS_GROUP_TEXT) {
-        int ab = (block[1] >> 4) & 1;
-        int segment = block[1] & 0x0F;
-
-        if (ab != rds_text_ab) { // a new text
-            changed = (rds_text[0] != 0);
-            memset(rds_text, 0, sizeof(rds_text));
-            memset(rds_text_candidate, 0, sizeof(rds_text_candidate));
-            rds_text_ab = ab;
-        }
-        if (block[1] & RDS_VERSION_B) { // 2 characters in block D
-            changed |= rds_put(rds_text, rds_text_candidate, segment * 2, block[3] >> 8);
-            changed |= rds_put(rds_text, rds_text_candidate, (segment * 2) + 1, block[3] & 0xFF);
-        } else { // 4 in blocks C and D
-            changed |= rds_put(rds_text, rds_text_candidate, segment * 4, block[2] >> 8);
-            changed |= rds_put(rds_text, rds_text_candidate, (segment * 4) + 1, block[2] & 0xFF);
-            changed |= rds_put(rds_text, rds_text_candidate, (segment * 4) + 2, block[3] >> 8);
-            changed |= rds_put(rds_text, rds_text_candidate, (segment * 4) + 3, block[3] & 0xFF);
-        }
+read_failed:
+    if (!rds_io_error_logged) {
+        debug_log("FM RDS I2C read failed");
+        rds_io_error_logged = true;
     }
-    return changed;
+    return false;
 }
 
 const char *fm_broadcast_rds_name(void)
 {
-    return rds_name;
+    return fm_rds_name();
 }
 
 const char *fm_broadcast_rds_text(void)
 {
-    return rds_text;
+    return fm_rds_text();
 }
 
 /* Receiver */
@@ -387,7 +293,7 @@ bool fm_broadcast_tune(uint16_t to)
         return false;
     }
     frequency = to;
-    rds_clear();
+    fm_rds_clear();
     return true;
 }
 
@@ -400,7 +306,7 @@ bool fm_broadcast_seek(bool up)
     }
     seek_bits = bits;
     seeking = true;
-    rds_clear();
+    fm_rds_clear();
     return true;
 }
 
