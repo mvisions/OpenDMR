@@ -470,6 +470,10 @@ dBm (large), S meter, frequency and mode. * shows the raw signal and noise readi
 
 87 – 108 MHz broadcast, with the RDS station name and text, stereo in the status bar.
 
+While this screen is open, channel / VFO reception is suspended: incoming signals do not interrupt the broadcast or
+switch screens. Leaving restores the previous channel / VFO with its mode and settings unchanged. This applies only
+to the broadcast radio, not to FM modulation on a channel or VFO.
+
 - Knob or ◀ ▶: 100 kHz steps; **#** / **\***: seek up / down; digits: a frequency (`999` = 99.9 MHz, `1071` =
   107.1 MHz);
 - Menu key: squelch on / off (muted when there is no station);
