@@ -66,6 +66,8 @@ typedef struct {
 } extra_options_block_t;
 
 void extra_options_load(void); // after flash_init()
+void extra_options_lock(void);
+void extra_options_unlock(void);
 void extra_options_get_block(extra_options_block_t *copy);
 void extra_options_set_block(const extra_options_block_t *copy); // saved at once when it differs
 bool extra_option(uint32_t bit);
@@ -80,6 +82,7 @@ uint32_t extra_options_aprs_dmr_gateway(void);            // 24 bit DMR ID, defa
 void extra_options_set_aprs_dmr_gateway(uint32_t id);     // saved at once
 uint8_t extra_options_p25_scan_speed(void); // 0: global dwell, 1: 250 ms, 2: 500 ms, 3: 1 s
 void extra_options_set_p25_scan_speed(uint8_t speed);
-void extra_options_keep_block(uint32_t sector_address, uint8_t *sector); // a CPS sector write keeps the block
+bool extra_options_set_p25_scan_speed_checked(uint8_t speed);
+bool extra_options_keep_block(uint32_t sector_address, uint8_t *sector); // a CPS sector write keeps the block
 
 #endif

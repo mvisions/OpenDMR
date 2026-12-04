@@ -273,12 +273,14 @@ static void hide_frequency_change(int direction, uint8_t modifiers)
     extra_options_block_t block;
 
     (void)modifiers;
+    extra_options_lock();
     extra_options_get_block(&block); // both bits, one flash write
     block.bits &= ~(EXTRA_OPTION_HIDE_FREQUENCY | EXTRA_OPTION_HIDE_FREQUENCY_DW);
     block.bits |= (value == HIDE_FREQUENCY_ALL)          ? EXTRA_OPTION_HIDE_FREQUENCY
                   : (value == HIDE_FREQUENCY_DUAL_WATCH) ? EXTRA_OPTION_HIDE_FREQUENCY_DW
                                                          : 0;
     extra_options_set_block(&block);
+    extra_options_unlock();
 }
 
 static const ui_custom_t hide_frequency = {

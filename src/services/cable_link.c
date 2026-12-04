@@ -34,6 +34,8 @@
  *                                       area 9: radio info (dm32dbg.py info), area 10: raw addresses of the language
  *                                       slots and font files (language.h, font_cjk.h), area 11: raw addresses of the
  *                                       debug area (debug_log.h, tools/debug/debug_log.py)
+ *   'D' 'J' "P25!" selector            read (0xFF) or write (0..3) P25 scan speed; reply 'D' 'J' success speed
+ *                                       "P25!" flash unique ID (8 bytes, big endian)
  *   'D' ...                             debug commands, see debug.c
  */
 
@@ -183,6 +185,7 @@ static uint32_t expected_length(uint32_t received)
             case 's': return (received < 7) ? 7 : (7 + request[6]); // a text message: its text's length in octet 6
             case 'f': return 3; // the DMR text messages' format
             case 'n': return 9; // a notice
+            case 'J': return 7; // P25 scan setting: "P25!" and a selector
             default: break;
         }
     }
@@ -358,9 +361,11 @@ static uint32_t handle_write(void)
             } else if ((write_sector >= 0) && (((uint32_t)write_sector * FLASH_SECTOR_SIZE) < FLASH_WINDOW_SIZE)) {
                 uint32_t address = (uint32_t)write_sector * FLASH_SECTOR_SIZE;
 
+                extra_options_lock();
                 security_keep_block(address, sector_buffer); // the CPS can't change the lock PIN
-                extra_options_keep_block(address, sector_buffer);
-                ok = flash_write_sector_raw(FLASH_WINDOW_BASE + address, sector_buffer);
+                ok = extra_options_keep_block(address, sector_buffer) &&
+                     flash_write_sector_raw(FLASH_WINDOW_BASE + address, sector_buffer);
+                extra_options_unlock();
                 if (ok && (((address >= DMR_IDS_AREA_1) && (address < DMR_IDS_AREA_1_END)) ||
                            ((address >= DMR_IDS_AREA_2) && (address < DMR_IDS_AREA_2_END)))) {
                     dmr_ids_init(); // the DMR ID database (cpsHandleCommand() dmrIDCacheInit())
@@ -566,7 +571,32 @@ void cable_link_handle_pending(bool from_monitor)
             reply_length = handle_command();
             break;
         case 'D':
-            if (request[1] == 'U') {
+            if (received < 2) {
+                reply[0] = '-';
+                reply_length = 1;
+            } else if (request[1] == 'J') {
+                if (received != 7 || request[2] != 'P' || request[3] != '2' || request[4] != '5' ||
+                    request[5] != '!' || write_sector != SECTOR_NONE ||
+                    (request[6] != 0xFF && request[6] > 3)) {
+                    reply[0] = '-';
+                    reply_length = 1;
+                } else {
+                    bool ok = request[6] == 0xFF || extra_options_set_p25_scan_speed_checked(request[6]);
+                    uint64_t unique_id = flash_unique_id();
+                    reply[0] = 'D';
+                    reply[1] = 'J';
+                    reply[2] = ok ? 1 : 0;
+                    reply[3] = extra_options_p25_scan_speed();
+                    reply[4] = 'P';
+                    reply[5] = '2';
+                    reply[6] = '5';
+                    reply[7] = '!';
+                    for (int i = 0; i < 8; i++) {
+                        reply[8 + i] = (uint8_t)(unique_id >> (56 - (8 * i)));
+                    }
+                    reply_length = 16;
+                }
+            } else if (request[1] == 'U') {
                 reply_length = handle_update();
             } else if (request[1] == 'S') {
                 reply_length = handle_speed();
