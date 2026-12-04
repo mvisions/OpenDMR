@@ -197,6 +197,8 @@ comes the talk group, with the NAC on the right of its line (e.g. `NAC 293`).
   same NAC are received; `F7E` receives them all. It is set in the channel details (on a P25 channel the colour code
   row becomes the NAC; ◀ ▶ step 1, held 0x10).
 - The **talk group** is chosen as in DMR (▶ ◀, typed, contacts); only group calls are sent.
+- For a group call the caller panel shows the group name (or number) as its main title, with the caller below.
+- During a call, an unrecognized caller is shown as `Unknown` instead of its ID.
 - An encrypted call only shows a lock and is not played. The CPS sees a P25 channel as DMR: **editing that channel in
   the CPS may change its NAC**.
 - Known issues and the technical details: [docs/p25.md](p25.md) (in Chinese).
@@ -368,8 +370,9 @@ While transmitting:
   frequency), Zone skip / All skip (a channel, from the codeplug: also those set in the CPS or the channel details),
   and the P25 talk groups locked out of trunk following (`P25 TG …`, Temp or Saved).
   The menu key on a row unlocks it, the last row unlocks them all.
-- Radio options: Scan delay (how long it stays), Scan dwell (the time on each channel / frequency), Scan mode (Hold /
-  Pause / Stop), Scan On Boot.
+- Radio options: Scan delay (how long it stays), Scan dwell (the time on each channel / frequency), P25 scan speed
+  (Global / 250 ms / 500 ms / 1 s), Scan mode (Hold / Pause / Stop), Scan On Boot. Global uses Scan dwell; the
+  other P25 values override it only while scanning P25.
 - DMR, P25 and NXDN channels take at least 50 ms each; where the signal strength rises over the noise, the scan waits up to
   0.4 s for the DMR sync (P25: a data unit), then up to 3 s for the audio, so it also stops in the middle of a call.
 
@@ -473,6 +476,7 @@ dBm (large), S meter, frequency and mode. * shows the raw signal and noise readi
 - Knob or ◀ ▶: 100 kHz steps; **#** / **\***: seek up / down; digits: a frequency (`999` = 99.9 MHz, `1071` =
   107.1 MHz);
 - Menu key: squelch on / off (muted when there is no station);
+- **SK2 + #**: restart the FM receiver without losing the tuned frequency;
 - Back key, SK1 or PTT: leave (the receiver off). The frequency and the squelch are kept; turned off on this screen,
   the radio starts on it again.
 
@@ -595,9 +599,10 @@ these settings.**
 |---|---|
 | Band Limits | Off / On (amateur bands) / CPS (as set in the CPS) |
 | Filter time | After a DMR talk group is heard, only that one is heard for this long |
-| Scan delay, Scan dwell, Scan mode, Scan On Boot | See [7](#7-scanning) |
+| Scan delay, Scan dwell, P25 scan speed, Scan mode, Scan On Boot | See [7](#7-scanning) |
 | Boot screen | Boot screen and boot melody at power on (off by default: straight to the main screen) |
 | VHF / 220 / UHF Squelch | Default squelch of the channels of each band |
+| P25 Squelch | P25 voice threshold by signal strength; starts at 30%, 0% is always open (does not affect trunk following) |
 | PTT latch | One press of the PTT starts transmitting, another one stops; needs the channel's TOT |
 | Allow PC | Off / On / PTT (a private call heard: the PTT calls back) |
 | Default Power | Power of a new channel and of a VFO used the first time (each keeps its own after), and of old channels set to "radio" |

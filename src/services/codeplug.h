@@ -187,6 +187,56 @@ static inline void codeplug_set_nxdn_ran(codeplug_channel_t *channel, uint8_t ra
     channel->tx_colour = (ran <= CODEPLUG_NXDN_RAN_MAX) ? ran : CODEPLUG_NXDN_RAN_DEFAULT;
 }
 
+// NXDN Type-1 scrambler: byte 42 (unused2), tag 01 plus the 6-bit key ID; bytes 52-53 (unused VFO offset)
+// hold the 15-bit key. Other modes keep their existing meanings for these fields.
+#define CODEPLUG_NXDN_SCRAMBLER_TAG            0x40
+#define CODEPLUG_NXDN_SCRAMBLER_TAG_MASK       0xC0
+#define CODEPLUG_NXDN_SCRAMBLER_KEY_MAX        32767
+#define CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT 1
+#define CODEPLUG_NXDN_SCRAMBLER_KEY_ID_MAX     63
+static inline bool codeplug_nxdn_scrambler_enabled(const codeplug_channel_t *channel)
+{
+    return (channel->mode == CODEPLUG_MODE_NXDN) &&
+           ((channel->unused2 & CODEPLUG_NXDN_SCRAMBLER_TAG_MASK) == CODEPLUG_NXDN_SCRAMBLER_TAG);
+}
+static inline void codeplug_set_nxdn_scrambler_enabled(codeplug_channel_t *channel, bool enabled)
+{
+    if (enabled) {
+        uint8_t key_id = codeplug_nxdn_scrambler_enabled(channel)
+                             ? (uint8_t)(channel->unused2 & 0x3F)
+                             : CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT;
+
+        if ((key_id == 0) || (key_id > CODEPLUG_NXDN_SCRAMBLER_KEY_ID_MAX)) {
+            key_id = CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT;
+        }
+        channel->unused2 = (uint8_t)(CODEPLUG_NXDN_SCRAMBLER_TAG | key_id);
+    } else if (codeplug_nxdn_scrambler_enabled(channel)) {
+        channel->unused2 = 0;
+    }
+}
+static inline uint16_t codeplug_nxdn_scrambler_key(const codeplug_channel_t *channel)
+{
+    return (channel->vfo_offset_freq <= CODEPLUG_NXDN_SCRAMBLER_KEY_MAX) ? channel->vfo_offset_freq : 0;
+}
+static inline void codeplug_set_nxdn_scrambler_key(codeplug_channel_t *channel, uint16_t key)
+{
+    channel->vfo_offset_freq = (key <= CODEPLUG_NXDN_SCRAMBLER_KEY_MAX) ? key : 0;
+}
+static inline uint8_t codeplug_nxdn_scrambler_key_id(const codeplug_channel_t *channel)
+{
+    uint8_t key_id = (uint8_t)(channel->unused2 & 0x3F);
+
+    return codeplug_nxdn_scrambler_enabled(channel) && (key_id != 0) ? key_id
+                                                                     : CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT;
+}
+static inline void codeplug_set_nxdn_scrambler_key_id(codeplug_channel_t *channel, uint8_t key_id)
+{
+    if ((key_id == 0) || (key_id > CODEPLUG_NXDN_SCRAMBLER_KEY_ID_MAX)) {
+        key_id = CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT;
+    }
+    channel->unused2 = (uint8_t)(CODEPLUG_NXDN_SCRAMBLER_TAG | key_id);
+}
+
 // M17 channels (and VFOs): the CAN (channel access number), 0 - 15, in DMR's colour code byte (as NXDN's RAN); out
 // of range (a P25 NAC's low byte, a RAN over 15): 0. Transmitted in the LSF; any received (m17_radio.c)
 #define CODEPLUG_M17_CAN_MAX 15

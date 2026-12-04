@@ -37,6 +37,11 @@
 // Only the names follow docs/coding-style.md.
 #define SETTINGS_MAGIC_NUMBER  0x477B
 #define SETTINGS_SQUELCH_BANDS 3 // VHF, 220 MHz, UHF
+#define SETTINGS_P25_SQUELCH_SHIFT 27
+#define SETTINGS_P25_SQUELCH_MASK (0x1FUL << SETTINGS_P25_SQUELCH_SHIFT)
+#define SETTINGS_P25_SQUELCH_MIN 1
+#define SETTINGS_P25_SQUELCH_MAX 21
+#define SETTINGS_P25_SQUELCH_DEFAULT 7 // 30%
 
 typedef struct {
     uint32_t magic_number;

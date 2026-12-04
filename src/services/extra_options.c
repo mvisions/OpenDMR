@@ -34,6 +34,9 @@
  */
 
 #include <string.h>
+#include "FreeRTOS.h"
+#include "task.h"
+#include "semphr.h"
 #include "flash.h"
 #include "extra_options.h"
 #include "dmr_sms.h"
@@ -47,6 +50,22 @@ typedef extra_options_block_t block_t;
 _Static_assert(sizeof(block_t) == 16, "aprs_via is the padding byte of before: the block keeps its size");
 
 static block_t block;
+static StaticSemaphore_t mutex_buffer;
+static SemaphoreHandle_t mutex;
+
+void extra_options_lock(void)
+{
+    if (mutex && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        xSemaphoreTakeRecursive(mutex, portMAX_DELAY);
+    }
+}
+
+void extra_options_unlock(void)
+{
+    if (mutex && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        xSemaphoreGiveRecursive(mutex);
+    }
+}
 
 static uint32_t gateway_decode(void)
 {
@@ -56,6 +75,7 @@ static uint32_t gateway_decode(void)
 
 void extra_options_load(void)
 {
+    mutex = xSemaphoreCreateRecursiveMutexStatic(&mutex_buffer);
     if (!flash_read(ADDRESS, (uint8_t *)&block, sizeof(block)) || (block.magic != MAGIC)) {
         memset(&block, 0xFF, sizeof(block));
         block.magic = MAGIC;
@@ -81,25 +101,31 @@ bool extra_option(uint32_t bit)
 
 void extra_option_set(uint32_t bit, bool on)
 {
+    extra_options_lock();
     uint32_t bits = on ? (block.bits | bit) : (block.bits & ~bit);
 
     if (bits != block.bits) {
         block.bits = bits;
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
+    extra_options_unlock();
 }
 
 void extra_options_get_block(extra_options_block_t *copy)
 {
+    extra_options_lock();
     *copy = block;
+    extra_options_unlock();
 }
 
 void extra_options_set_block(const extra_options_block_t *copy)
 {
+    extra_options_lock();
     if (memcmp(copy, &block, sizeof(block)) != 0) {
         block = *copy;
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
+    extra_options_unlock();
 }
 
 uint8_t extra_options_aprs_via(void)
@@ -109,6 +135,7 @@ uint8_t extra_options_aprs_via(void)
 
 void extra_options_set_aprs_via(uint8_t via)
 {
+    extra_options_lock();
     if (via > APRS_VIA_BOTH) {
         via = APRS_VIA_AFSK;
     }
@@ -116,6 +143,7 @@ void extra_options_set_aprs_via(uint8_t via)
         block.aprs_via = via;
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
+    extra_options_unlock();
 }
 
 uint8_t extra_options_theme(void)
@@ -125,10 +153,12 @@ uint8_t extra_options_theme(void)
 
 void extra_options_set_theme(uint8_t theme)
 {
+    extra_options_lock();
     if (theme != block.theme) {
         block.theme = theme;
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
+    extra_options_unlock();
 }
 
 uint8_t extra_options_sms_format(void)
@@ -138,10 +168,12 @@ uint8_t extra_options_sms_format(void)
 
 void extra_options_set_sms_format(uint8_t format)
 {
+    extra_options_lock();
     if ((format < DMR_SMS_FORMATS) && (format != block.sms_format)) {
         block.sms_format = format;
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
+    extra_options_unlock();
 }
 
 uint32_t extra_options_aprs_dmr_gateway(void)
@@ -155,6 +187,7 @@ void extra_options_set_aprs_dmr_gateway(uint32_t id)
 {
     uint8_t gateway[3];
 
+    extra_options_lock();
     if ((id == 0) || (id > 0xFFFFFFu)) {
         id = APRS_DMR_GATEWAY_DEFAULT;
     }
@@ -165,15 +198,84 @@ void extra_options_set_aprs_dmr_gateway(uint32_t id)
         memcpy(block.aprs_gateway, gateway, sizeof(gateway));
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
+    extra_options_unlock();
 }
 
-void extra_options_keep_block(uint32_t sector_address, uint8_t *sector)
+uint8_t extra_options_p25_scan_speed(void)
+{
+    return (uint8_t)((block.bits & EXTRA_OPTION_P25_SCAN_SPEED_MASK) >> 25);
+}
+
+void extra_options_set_p25_scan_speed(uint8_t speed)
+{
+    if (speed > 3) {
+        speed = 0;
+    }
+    (void)extra_options_set_p25_scan_speed_checked(speed);
+}
+
+bool extra_options_set_p25_scan_speed_checked(uint8_t speed)
+{
+    block_t next, stored;
+    bool ok;
+
+    if (speed > 3) {
+        return false;
+    }
+    extra_options_lock();
+    memcpy(&next, &block, sizeof(next));
+    next.bits = (next.bits & ~EXTRA_OPTION_P25_SCAN_SPEED_MASK) | ((uint32_t)speed << 25);
+    ok = flash_write(ADDRESS, (const uint8_t *)&next, sizeof(next)) &&
+         flash_read(ADDRESS, (uint8_t *)&stored, sizeof(stored)) &&
+         (memcmp(&next, &stored, sizeof(next)) == 0);
+    if (ok) {
+        memcpy(&block, &next, sizeof(block));
+    }
+    extra_options_unlock();
+    return ok;
+}
+
+bool extra_options_p25_cps_command(const uint8_t *request, uint32_t length, uint8_t *reply)
+{
+    uint64_t requested_id = 0;
+    uint64_t unique_id;
+    bool ok;
+
+    if (length != 15 || request[0] != 'D' || request[1] != 'J' || request[2] != 'P' ||
+        request[3] != '2' || request[4] != '5' || request[5] != '!' ||
+        (request[6] != 0xFF && request[6] > 3)) {
+        return false;
+    }
+    unique_id = flash_unique_id();
+    for (int i = 0; i < 8; i++) {
+        requested_id = (requested_id << 8) | request[7 + i];
+    }
+    ok = request[6] == 0xFF ||
+         (unique_id != 0 && unique_id != UINT64_MAX && unique_id == requested_id &&
+          extra_options_set_p25_scan_speed_checked(request[6]));
+    reply[0] = 'D';
+    reply[1] = 'J';
+    reply[2] = ok ? 1 : 0;
+    reply[3] = extra_options_p25_scan_speed();
+    reply[4] = 'P';
+    reply[5] = '2';
+    reply[6] = '5';
+    reply[7] = '!';
+    for (int i = 0; i < 8; i++) {
+        reply[8 + i] = (uint8_t)(unique_id >> (56 - (8 * i)));
+    }
+    return true;
+}
+
+bool extra_options_keep_block(uint32_t sector_address, uint8_t *sector)
 {
     if ((ADDRESS >= sector_address) && ((ADDRESS + sizeof(block)) <= (sector_address + FLASH_SECTOR_SIZE))) {
         block_t stored;
 
-        if (flash_read(ADDRESS, (uint8_t *)&stored, sizeof(stored))) {
-            memcpy(&sector[ADDRESS - sector_address], &stored, sizeof(stored));
+        if (!flash_read(ADDRESS, (uint8_t *)&stored, sizeof(stored))) {
+            return false;
         }
+        memcpy(&sector[ADDRESS - sector_address], &stored, sizeof(stored));
     }
+    return true;
 }

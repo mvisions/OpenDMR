@@ -41,6 +41,14 @@
 | `app/` | 应用 | main.c（启动）、各界面（channel_screen…）、menus（菜单表） |
 | `docs/` | 文档 | 安装手册、使用说明书、架构、界面设计、编码风格 |
 
+FM broadcast: `services/fm_broadcast.c` owns the RDA5807 I2C operations, seek state and RDS polling;
+`services/fm_rds.c` decodes complete RDS groups and maintains the displayed name and text. The decoder does not
+access hardware or schedule tasks. A failed register read discards the group and is logged rather than decoded.
+
+Cable framing: `services/cable_frame.c` determines whether a known command is complete before
+`services/cable_link.c` dispatches it. Incomplete known commands time out and are refused; oversized debug-write
+payloads are refused as soon as their length is available. Unknown debug commands retain idle-delimited handling.
+
 ## 3. 内核与移植层（`freertos/portable/CK803`）
 
 | 项目 | 设计 |

@@ -66,6 +66,9 @@ enum {
     ITEM_MODE,
     ITEM_DMR_ID,
     ITEM_COLOUR_CODE,
+    ITEM_NXDN_SCRAMBLER,
+    ITEM_NXDN_SCRAMBLER_KEY,
+    ITEM_NXDN_SCRAMBLER_KEY_ID,
     ITEM_TIMESLOT,
     ITEM_TG_LIST,
     ITEM_CONTACT,
@@ -327,7 +330,13 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
             apply_shift(direction);
             break;
         case ITEM_MODE: // FM, AM, USB, LSB, DMR (DMR is 12.5 kHz)
-            edit->mode = codeplug_mode_step(edit->mode, direction);
+        {
+            uint8_t mode = codeplug_mode_step(edit->mode, direction);
+
+            if ((edit->mode == CODEPLUG_MODE_NXDN) && (mode != CODEPLUG_MODE_NXDN)) {
+                codeplug_set_nxdn_scrambler_enabled(edit, false);
+            }
+            edit->mode = mode;
             if ((edit->mode == CODEPLUG_MODE_DMR) || (edit->mode == CODEPLUG_MODE_NXDN) ||
                 (edit->mode == CODEPLUG_MODE_M17) || (edit->mode == CODEPLUG_MODE_YSF) ||
                 (edit->mode == CODEPLUG_MODE_DSTAR)) {
@@ -340,6 +349,7 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
                 codeplug_set_m17_can(edit, codeplug_m17_can(edit)); // another mode's byte: a CAN
             }
             break;
+        }
         case ITEM_COLOUR_CODE:
             if (is_p25()) {
                 step_nac(direction, fast);
@@ -361,6 +371,30 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
                 uint8_t cc = codeplug_colour_code(edit); // from the colour code in use (the byte may hold a NAC)
                 step_value(&cc, direction, 0, COLOUR_CODE_MAX);
                 edit->tx_colour = cc;
+            }
+            break;
+        case ITEM_NXDN_SCRAMBLER:
+            if (is_nxdn()) {
+                codeplug_set_nxdn_scrambler_enabled(edit, on);
+            }
+            break;
+        case ITEM_NXDN_SCRAMBLER_KEY:
+            if (is_nxdn() && codeplug_nxdn_scrambler_enabled(edit)) {
+                int key = (int)codeplug_nxdn_scrambler_key(edit) + direction * (fast ? 100 : 1);
+
+                key = (key < 0) ? 0 : ((key > CODEPLUG_NXDN_SCRAMBLER_KEY_MAX) ? CODEPLUG_NXDN_SCRAMBLER_KEY_MAX : key);
+                codeplug_set_nxdn_scrambler_key(edit, (uint16_t)key);
+            }
+            break;
+        case ITEM_NXDN_SCRAMBLER_KEY_ID:
+            if (is_nxdn() && codeplug_nxdn_scrambler_enabled(edit)) {
+                int key_id = (int)codeplug_nxdn_scrambler_key_id(edit) + direction * (fast ? 10 : 1);
+
+                key_id = (key_id < 1) ? 1
+                                      : ((key_id > CODEPLUG_NXDN_SCRAMBLER_KEY_ID_MAX)
+                                             ? CODEPLUG_NXDN_SCRAMBLER_KEY_ID_MAX
+                                             : key_id);
+                codeplug_set_nxdn_scrambler_key_id(edit, (uint8_t)key_id);
             }
             break;
         case ITEM_TIMESLOT:
@@ -479,6 +513,9 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
         [ITEM_MODE] = TEXT_MODE,
         [ITEM_DMR_ID] = TEXT_DMR_ID,
         [ITEM_COLOUR_CODE] = TEXT_COLOUR_CODE,
+        [ITEM_NXDN_SCRAMBLER] = TEXT_NXDN_SCRAMBLER,
+        [ITEM_NXDN_SCRAMBLER_KEY] = TEXT_NXDN_SCRAMBLER_KEY,
+        [ITEM_NXDN_SCRAMBLER_KEY_ID] = TEXT_NXDN_SCRAMBLER_KEY_ID,
         [ITEM_TIMESLOT] = TEXT_TIMESLOT,
         [ITEM_TG_LIST] = TEXT_TG_LIST,
         [ITEM_CONTACT] = TEXT_CONTACT,
@@ -520,7 +557,8 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
             format_frequency(edit->tx_freq, out, size);
             break;
         case ITEM_MODE:
-            snprintf(out, size, "%s", codeplug_mode_name(edit->mode));
+            snprintf(out, size, "%s", (codeplug_nxdn_scrambler_enabled(edit) ? "NXDN-S"
+                                                                             : codeplug_mode_name(edit->mode)));
             break;
         case ITEM_DMR_ID:
             if (fm) {
@@ -567,6 +605,25 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
                 snprintf(out, size, "%s", na);
             } else {
                 snprintf(out, size, "%u", codeplug_colour_code(edit));
+            }
+            break;
+        case ITEM_NXDN_SCRAMBLER:
+            snprintf(out, size, "%s", is_nxdn() ? yes_no(codeplug_nxdn_scrambler_enabled(edit)) : na);
+            break;
+        case ITEM_NXDN_SCRAMBLER_KEY:
+            if (!is_nxdn() || !codeplug_nxdn_scrambler_enabled(edit)) {
+                snprintf(out, size, "%s", na);
+            } else if (codeplug_nxdn_scrambler_key(edit) == 0) {
+                snprintf(out, size, "%s", text(TEXT_OFF));
+            } else {
+                snprintf(out, size, "%u", (unsigned)codeplug_nxdn_scrambler_key(edit));
+            }
+            break;
+        case ITEM_NXDN_SCRAMBLER_KEY_ID:
+            if (!is_nxdn() || !codeplug_nxdn_scrambler_enabled(edit)) {
+                snprintf(out, size, "%s", na);
+            } else {
+                snprintf(out, size, "%u", (unsigned)codeplug_nxdn_scrambler_key_id(edit));
             }
             break;
         case ITEM_TIMESLOT:
@@ -711,7 +768,9 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
 
 static bool is_number_item(int item)
 {
-    return (item == ITEM_RX) || (item == ITEM_TX) || ((item == ITEM_DMR_ID) && is_dmr());
+    return (item == ITEM_RX) || (item == ITEM_TX) || ((item == ITEM_DMR_ID) && is_dmr()) ||
+           (is_nxdn() && codeplug_nxdn_scrambler_enabled(edit) &&
+            ((item == ITEM_NXDN_SCRAMBLER_KEY) || (item == ITEM_NXDN_SCRAMBLER_KEY_ID)));
 }
 
 // The number entered: true when it was set
@@ -722,6 +781,16 @@ static bool entry_set(uint32_t value)
             return false;
         }
         set_dmr_id(value);
+    } else if (entry_item == ITEM_NXDN_SCRAMBLER_KEY) {
+        if (value > CODEPLUG_NXDN_SCRAMBLER_KEY_MAX) {
+            return false;
+        }
+        codeplug_set_nxdn_scrambler_key(edit, (uint16_t)value);
+    } else if (entry_item == ITEM_NXDN_SCRAMBLER_KEY_ID) {
+        if ((value == 0) || (value > CODEPLUG_NXDN_SCRAMBLER_KEY_ID_MAX)) {
+            return false;
+        }
+        codeplug_set_nxdn_scrambler_key_id(edit, (uint8_t)value);
     } else if (!codeplug_frequency_is_valid(value)) {
         return false;
     } else if (entry_item == ITEM_RX) {
@@ -882,10 +951,12 @@ static bool handle(const ui_event_t *ev)
     }
 
     if ((ev->type == UI_EVENT_KEY_PRESS) && (digit >= 0) && !(ev->modifiers & UI_MODIFIER_SK2)) {
-        if (is_number_item(item) && ((item == ITEM_DMR_ID) || (digit != 0))) { // no frequency under 100 MHz
-            bool id = (item == ITEM_DMR_ID);
+        if (is_number_item(item) && ((item == ITEM_DMR_ID) || (item == ITEM_NXDN_SCRAMBLER_KEY) ||
+                                     (item == ITEM_NXDN_SCRAMBLER_KEY_ID) || (digit != 0))) {
+            bool frequency = (item == ITEM_RX) || (item == ITEM_TX);
 
-            entry = (digit_entry_t){.max = DIGITS, .dot_after = (id ? 0 : FREQ_DOT_AFTER), .zero_fill = !id};
+            entry = (digit_entry_t){.max = DIGITS, .dot_after = (frequency ? FREQ_DOT_AFTER : 0),
+                                    .zero_fill = frequency};
             entry_item = item;
             return digit_entry_handle(&entry, ev, entry_set);
         }
@@ -910,15 +981,17 @@ static bool handle(const ui_event_t *ev)
 // The number being entered, as the VFO screen: entered digits, unlit zeros, the next one underlined
 static void draw_entry(int item)
 {
-    bool id = (item == ITEM_DMR_ID);
+    bool frequency = (item == ITEM_RX) || (item == ITEM_TX);
+    text_id_t label = (item == ITEM_DMR_ID) ? TEXT_DMR_ID
+                      : (item == ITEM_NXDN_SCRAMBLER_KEY) ? TEXT_NXDN_SCRAMBLER_KEY
+                      : (item == ITEM_NXDN_SCRAMBLER_KEY_ID) ? TEXT_NXDN_SCRAMBLER_KEY_ID
+                      : (item == ITEM_TX) ? TEXT_UI_TX : TEXT_UI_RX;
 
     list_view_draw_title(text(TEXT_CHANNEL_DETAILS), NULL);
-    draw_text(WIDGET_MARGIN, ENTRY_LABEL_Y,
-              (id ? text(TEXT_DMR_ID) : text((item == ITEM_TX) ? TEXT_UI_TX : TEXT_UI_RX)), &font_roboto17,
-              FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
+    draw_text(WIDGET_MARGIN, ENTRY_LABEL_Y, text(label), &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
 
     digit_entry_draw(&entry, WIDGET_MARGIN, ENTRY_DIGITS_Y);
-    if (!id) {
+    if (frequency) {
         draw_text(WIDGET_MARGIN, ENTRY_HINT_Y, "MHz", &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
     }
     bottom_bar_draw_soft_keys(text(TEXT_UI_OK), text(TEXT_UI_DELETE));

@@ -47,14 +47,14 @@ typedef struct {
     bool seeking;
 } fm_broadcast_status_t;
 
-bool fm_broadcast_start(uint16_t frequency); // powers the receiver up, tunes, the speaker amplifier on; false: no chip
+bool fm_broadcast_start(uint16_t frequency); // powers up, tunes and enables audio; false: communication failed
 void fm_broadcast_stop(void);
-void fm_broadcast_pause(bool pause); // muted, the amplifier off, the receiver kept on (tuned, RDS): the channel first
+bool fm_broadcast_pause(bool pause); // muted, amplifier off, receiver kept on: the channel first
 bool fm_broadcast_is_on(void);
-void fm_broadcast_tune(uint16_t frequency); // wraps at the band edges
-void fm_broadcast_seek(bool up);            // returns at once; the status tells when it has finished
-void fm_broadcast_get_status(fm_broadcast_status_t *status);
-void fm_broadcast_mute(bool mute); // the squelch of the screen: muted off a station
+bool fm_broadcast_tune(uint16_t frequency); // wraps at the band edges
+bool fm_broadcast_seek(bool up);            // returns at once; the status tells when it has finished
+bool fm_broadcast_get_status(fm_broadcast_status_t *status); // false: status is unchanged
+bool fm_broadcast_mute(bool mute); // the squelch of the screen: muted off a station
 
 // RDS as received so far ("" when none); fm_broadcast_poll_rds() true: one of them changed
 bool fm_broadcast_poll_rds(void);

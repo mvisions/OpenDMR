@@ -41,6 +41,7 @@
 #include "scan.h"
 #include "custom_data.h"
 #include "dual_watch.h"
+#include "extra_options.h"
 
 #define SETTLE_MS       30   // after a change, before the carrier is believed (SCAN_FREQ_CHANGE_SETTLING_INTERVAL)
 #define SHORT_PAUSE_MS  500  // a carrier: time for the tone or the audio (SCAN_SHORT_PAUSE_TIME)
@@ -67,6 +68,18 @@ uint32_t scan_dwell_ms(scan_kind_t kind)
 
     if (kind == SCAN_ANALOG) {
         return step;
+    }
+    if (kind == SCAN_P25) {
+        switch (extra_options_p25_scan_speed()) {
+            case 1:
+                return 250;
+            case 2:
+                return 500;
+            case 3:
+                return 1000;
+            default:
+                break;
+        }
     }
     return (step < DIGITAL_STEP_MS) ? DIGITAL_STEP_MS : step;
 }

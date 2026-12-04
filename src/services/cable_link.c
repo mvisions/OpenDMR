@@ -34,6 +34,8 @@
  *                                       area 9: radio info (dm32dbg.py info), area 10: raw addresses of the language
  *                                       slots and font files (language.h, font_cjk.h), area 11: raw addresses of the
  *                                       debug area (debug_log.h, tools/debug/debug_log.py)
+ *   'D' 'J' "P25!" selector ID(8)      read (0xFF) or write (0..3) P25 scan speed for that flash unique ID;
+ *                                       reply 'D' 'J' success speed "P25!" flash unique ID (8 bytes, big endian)
  *   'D' ...                             debug commands, see debug.c
  */
 
@@ -45,6 +47,7 @@
 #include "uart.h"
 #include "systime.h"
 #include "cable_link.h"
+#include "cable_frame.h"
 #include "debug.h"
 #include "flash.h"
 #include "hal.h"
@@ -79,9 +82,7 @@
 #define CPS_RAW_CRC           0x80000000 // 'D' 'K': an address with this bit is a raw one of that area
 #define CPS_RADIO_TYPE_DM32   11 // what the OpenDM32 releases report
 #define CPS_WRITE_PREPARE     1  // 'X': a sector into the buffer
-#define CPS_WRITE_DATA        2  // 'X': bytes into it
 #define CPS_WRITE_SECTOR      3  // 'X': the buffer to the flash
-#define CPS_WRITE_EEPROM      4  // 'X': the EEPROM, in the flash sectors on the DM-32
 #define CPS_CALIBRATION       0x10000    // the OpenGD77 calibration: not this radio's (the factory one is read only)
 #define DMR_IDS_AREA_1        0x50000    // the DMR ID database (dmr_ids.c): its header and first records (0x20000 +
 #define DMR_IDS_AREA_1_END    0x90000    // 0x30000: the CPS adds 0x20000 to its flash addresses on the DM-32)
@@ -153,49 +154,6 @@ static bool silent_for(uint32_t ms)
 {
     return ((systime_get_ms() - last_byte_ms) >= ms) ||
            ((xTaskGetTickCountFromISR() - last_byte_tick) >= pdMS_TO_TICKS(ms));
-}
-
-// Length of the request, 0 while not known yet
-static uint32_t expected_length(uint32_t received)
-{
-    if (request[0] == 'R') {
-        return 8;
-    }
-    if (((request[0] == 'X') || (request[0] == 'W')) && (received >= 8) &&
-        ((request[1] == CPS_WRITE_DATA) || (request[1] == CPS_WRITE_EEPROM))) {
-        uint32_t length = 8 + ((request[6] << 8) | request[7]);
-
-        // more than the buffer holds (a length byte garbled on the cable): taken now and refused (handle_write()),
-        // else it never completes and the link stays deaf until a power cycle (#125)
-        return (length > CABLE_LINK_BUFFER_SIZE) ? 8 : length;
-    }
-    if ((request[0] == 'D') && (received >= 2) && (request[1] == 'U')) {
-        return 6; // 'D' 'U' "UPD!": the firmware update
-    }
-    if ((request[0] == 'D') && (received >= 2)) {
-        // the test interface (app/test_link.c): its length known, no wait for the line to go quiet
-        switch (request[1]) {
-            case 'k': return 5; // a key
-            case 'q': return 2; // the state
-            case 'a': return 6; // a test APRS beacon
-            case 'd': return 5; // a test data burst
-            case 'p': return 2; // an APRS-over-DMR position report
-            case 's': return (received < 7) ? 7 : (7 + request[6]); // a text message: its text's length in octet 6
-            case 'f': return 3; // the DMR text messages' format
-            case 'n': return 9; // a notice
-            default: break;
-        }
-    }
-    if ((request[0] == 'D') && (received >= 2) && (request[1] == 'g')) {
-        return 5; // 'D' 'g' and a 3 byte DMR ID: the APRS-over-DMR gateway (test_link.c)
-    }
-    if ((request[0] == 'D') && (received >= 2) && (request[1] == 'w')) {
-        return 3; // 'D' 'w' and the AFSK / DMR / both selector (test_link.c)
-    }
-    if ((request[0] == 'D') && (received >= 2) && (request[1] == 'Z')) {
-        return 8; // a packed read (debug.c)
-    }
-    return 0;
 }
 
 #define XSTRINGIFY(x) STRINGIFY(x)
@@ -334,7 +292,7 @@ static uint32_t handle_write(void)
             uint32_t length = (request[6] << 8) | request[7];
 
             if (length > (CABLE_LINK_BUFFER_SIZE - 8)) {
-                break; // a garbled length (expected_length()): refused, the CPS starts the sector again
+                break; // a garbled length: refused, the CPS starts the sector again
             }
             cps_screen_transfer(CPS_ACCESS_FLASH, address, length, true);
             if (write_sector == SECTOR_IGNORED) {
@@ -358,9 +316,11 @@ static uint32_t handle_write(void)
             } else if ((write_sector >= 0) && (((uint32_t)write_sector * FLASH_SECTOR_SIZE) < FLASH_WINDOW_SIZE)) {
                 uint32_t address = (uint32_t)write_sector * FLASH_SECTOR_SIZE;
 
+                extra_options_lock();
                 security_keep_block(address, sector_buffer); // the CPS can't change the lock PIN
-                extra_options_keep_block(address, sector_buffer);
-                ok = flash_write_sector_raw(FLASH_WINDOW_BASE + address, sector_buffer);
+                ok = extra_options_keep_block(address, sector_buffer) &&
+                     flash_write_sector_raw(FLASH_WINDOW_BASE + address, sector_buffer);
+                extra_options_unlock();
                 if (ok && (((address >= DMR_IDS_AREA_1) && (address < DMR_IDS_AREA_1_END)) ||
                            ((address >= DMR_IDS_AREA_2) && (address < DMR_IDS_AREA_2_END)))) {
                     dmr_ids_init(); // the DMR ID database (cpsHandleCommand() dmrIDCacheInit())
@@ -523,11 +483,11 @@ void cable_link_handle_pending(bool from_monitor)
         return;
     }
 
-    uint32_t expected = expected_length(received);
+    cable_frame_state_t frame = cable_frame_state(request, received, silent_for(CPS_REQUEST_IDLE_MS),
+                                                   silent_for(CPS_REQUEST_LOST_MS));
 
-    if ((expected != 0) && (received < expected) && (request[0] != 'D') && silent_for(CPS_REQUEST_LOST_MS)) {
-        // bytes lost on the cable (#125): dropped and refused; a sector being written stays prepared (the CPS sends
-        // the same 'X' 2 again, and checks the sector's CRC at the end)
+    if ((frame == CABLE_FRAME_INCOMPLETE) || (frame == CABLE_FRAME_INVALID)) {
+        // A sector being written stays prepared; the CPS can resend the failed chunk.
         handling = true;
         reply[0] = '-';
         uart0_write((const uint8_t *)reply, 1);
@@ -535,9 +495,7 @@ void cable_link_handle_pending(bool from_monitor)
         handling = false;
         return;
     }
-    if (!(((expected != 0) && (received >= expected)) ||
-          ((expected == 0) && silent_for(CPS_REQUEST_IDLE_MS)) ||
-          ((request[0] == 'D') && silent_for(CPS_REQUEST_LOST_MS)))) {
+    if (frame != CABLE_FRAME_READY) {
         return;
     }
 
@@ -566,7 +524,24 @@ void cable_link_handle_pending(bool from_monitor)
             reply_length = handle_command();
             break;
         case 'D':
-            if (request[1] == 'U') {
+            if (received < 2) {
+                reply[0] = '-';
+                reply_length = 1;
+            } else if (request[1] == 'J') {
+                uint8_t command[15], response[16];
+                for (int i = 0; i < 15; i++) {
+                    command[i] = request[i];
+                }
+                if (write_sector != SECTOR_NONE || !extra_options_p25_cps_command(command, received, response)) {
+                    reply[0] = '-';
+                    reply_length = 1;
+                } else {
+                    for (int i = 0; i < 16; i++) {
+                        reply[i] = response[i];
+                    }
+                    reply_length = 16;
+                }
+            } else if (request[1] == 'U') {
                 reply_length = handle_update();
             } else if (request[1] == 'S') {
                 reply_length = handle_speed();
