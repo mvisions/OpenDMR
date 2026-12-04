@@ -235,6 +235,38 @@ bool extra_options_set_p25_scan_speed_checked(uint8_t speed)
     return ok;
 }
 
+bool extra_options_p25_cps_command(const uint8_t *request, uint32_t length, uint8_t *reply)
+{
+    uint64_t requested_id = 0;
+    uint64_t unique_id;
+    bool ok;
+
+    if (length != 15 || request[0] != 'D' || request[1] != 'J' || request[2] != 'P' ||
+        request[3] != '2' || request[4] != '5' || request[5] != '!' ||
+        (request[6] != 0xFF && request[6] > 3)) {
+        return false;
+    }
+    unique_id = flash_unique_id();
+    for (int i = 0; i < 8; i++) {
+        requested_id = (requested_id << 8) | request[7 + i];
+    }
+    ok = request[6] == 0xFF ||
+         (unique_id != 0 && unique_id != UINT64_MAX && unique_id == requested_id &&
+          extra_options_set_p25_scan_speed_checked(request[6]));
+    reply[0] = 'D';
+    reply[1] = 'J';
+    reply[2] = ok ? 1 : 0;
+    reply[3] = extra_options_p25_scan_speed();
+    reply[4] = 'P';
+    reply[5] = '2';
+    reply[6] = '5';
+    reply[7] = '!';
+    for (int i = 0; i < 8; i++) {
+        reply[8 + i] = (uint8_t)(unique_id >> (56 - (8 * i)));
+    }
+    return true;
+}
+
 bool extra_options_keep_block(uint32_t sector_address, uint8_t *sector)
 {
     if ((ADDRESS >= sector_address) && ((ADDRESS + sizeof(block)) <= (sector_address + FLASH_SECTOR_SIZE))) {

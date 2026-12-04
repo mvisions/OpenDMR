@@ -83,6 +83,7 @@ void extra_options_set_aprs_dmr_gateway(uint32_t id);     // saved at once
 uint8_t extra_options_p25_scan_speed(void); // 0: global dwell, 1: 250 ms, 2: 500 ms, 3: 1 s
 void extra_options_set_p25_scan_speed(uint8_t speed);
 bool extra_options_set_p25_scan_speed_checked(uint8_t speed);
+bool extra_options_p25_cps_command(const uint8_t *request, uint32_t length, uint8_t *reply);
 bool extra_options_keep_block(uint32_t sector_address, uint8_t *sector); // a CPS sector write keeps the block
 
 #endif

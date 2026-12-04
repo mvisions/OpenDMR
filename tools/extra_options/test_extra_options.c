@@ -8,6 +8,9 @@
 
 static uint8_t flash[16];
 static bool fail_read, fail_write, corrupt_write;
+static uint64_t unique_id = 0x0102030405060708ULL;
+
+uint64_t flash_unique_id(void) { return unique_id; }
 
 bool flash_read(uint32_t address, uint8_t *data, uint32_t length)
 {
@@ -66,6 +69,30 @@ int main(void)
     assert(extra_options_set_p25_scan_speed_checked(2));
     assert(extra_options_keep_block(0x6000, sector));
     assert(memcmp(&sector[ADDRESS - 0x6000], flash, sizeof(flash)) == 0);
+    uint8_t request[15] = {'D', 'J', 'P', '2', '5', '!', 0xFF};
+    uint8_t reply[16];
+    assert(!extra_options_p25_cps_command(request, 14, reply));
+    assert(extra_options_p25_cps_command(request, sizeof(request), reply));
+    assert(reply[2] == 1 && reply[3] == 2 && reply[8] == 1 && reply[15] == 8);
+    request[6] = 1;
+    assert(extra_options_p25_cps_command(request, sizeof(request), reply));
+    assert(reply[2] == 0 && extra_options_p25_scan_speed() == 2);
+    memcpy(&request[7], &reply[8], 8);
+    assert(extra_options_p25_cps_command(request, sizeof(request), reply));
+    assert(reply[2] == 1 && reply[3] == 1);
+    fail_write = true;
+    request[6] = 3;
+    assert(extra_options_p25_cps_command(request, sizeof(request), reply) && reply[2] == 0);
+    fail_write = false;
+    request[6] = 4;
+    assert(!extra_options_p25_cps_command(request, sizeof(request), reply));
+    request[6] = 3;
+    request[2] = 'X';
+    assert(!extra_options_p25_cps_command(request, sizeof(request), reply));
+    request[2] = 'P';
+    unique_id = 0;
+    memset(&request[7], 0, 8);
+    assert(extra_options_p25_cps_command(request, sizeof(request), reply) && reply[2] == 0);
     puts("P25 extra options persistence tests passed");
     return 0;
 }

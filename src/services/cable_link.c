@@ -575,30 +575,16 @@ void cable_link_handle_pending(bool from_monitor)
                 reply[0] = '-';
                 reply_length = 1;
             } else if (request[1] == 'J') {
-                if (received != 15 || request[2] != 'P' || request[3] != '2' || request[4] != '5' ||
-                    request[5] != '!' || write_sector != SECTOR_NONE ||
-                    (request[6] != 0xFF && request[6] > 3)) {
+                uint8_t command[15], response[16];
+                for (int i = 0; i < 15; i++) {
+                    command[i] = request[i];
+                }
+                if (write_sector != SECTOR_NONE || !extra_options_p25_cps_command(command, received, response)) {
                     reply[0] = '-';
                     reply_length = 1;
                 } else {
-                    uint64_t unique_id = flash_unique_id();
-                    uint64_t requested_id = 0;
-                    for (int i = 0; i < 8; i++) {
-                        requested_id = (requested_id << 8) | request[7 + i];
-                    }
-                    bool ok = request[6] == 0xFF ||
-                              (unique_id != 0 && unique_id != UINT64_MAX && unique_id == requested_id &&
-                               extra_options_set_p25_scan_speed_checked(request[6]));
-                    reply[0] = 'D';
-                    reply[1] = 'J';
-                    reply[2] = ok ? 1 : 0;
-                    reply[3] = extra_options_p25_scan_speed();
-                    reply[4] = 'P';
-                    reply[5] = '2';
-                    reply[6] = '5';
-                    reply[7] = '!';
-                    for (int i = 0; i < 8; i++) {
-                        reply[8 + i] = (uint8_t)(unique_id >> (56 - (8 * i)));
+                    for (int i = 0; i < 16; i++) {
+                        reply[i] = response[i];
                     }
                     reply_length = 16;
                 }
