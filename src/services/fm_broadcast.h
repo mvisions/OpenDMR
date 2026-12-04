@@ -49,7 +49,7 @@ typedef struct {
 
 bool fm_broadcast_start(uint16_t frequency); // powers up, tunes and enables audio; false: communication failed
 void fm_broadcast_stop(void);
-bool fm_broadcast_pause(bool pause); // muted, amplifier off, receiver kept on: the channel first
+bool fm_broadcast_pause(bool pause); // muted, amplifier off, receiver kept on
 bool fm_broadcast_is_on(void);
 bool fm_broadcast_tune(uint16_t frequency); // wraps at the band edges
 bool fm_broadcast_seek(bool up);            // returns at once; the status tells when it has finished

@@ -168,7 +168,7 @@ void lna(bool on, uint32_t frequency)
 // The speaker amplifier: on for the received audio or for a beep (sound.c), off when neither needs it. The audio
 // switch: high in FM (the speaker from the FD6818), low during a beep (the beeps come from the baseband's DAC; with the
 // switch high they don't reach the speaker). The FM broadcast receiver is on the switch's FD6818 side too: on a
-// digital channel the switch is high for it (radio_broadcast_amp())
+// digital channel or with no channel the switch is high for it (radio_broadcast_amp())
 static volatile bool beep_path = false; // the audio switch to the baseband for a beep
 static volatile bool audio_sw_fm = false;
 static volatile bool audio_sw_broadcast = false;
@@ -732,16 +732,17 @@ void radio_beep_amp(bool on)
 
 // The FM broadcast receiver's amplifier, from its task (this waits). As the voice (voice_play.c): the path first, then
 // the amplifier; off, the amplifier first, then the path back (switched under a running amplifier: a click). On a
-// digital channel the path is the audio switch high, the FD6818's raw audio out muted before: the digital receivers
-// take it through the switch low (to the baseband); high, it would be heard (no squelch). The channel is not received
-// meanwhile (measured 2026-11-23: the switch high, no DMR call heard); radio_channel_busy() still sees a signal.
+// digital channel the FD6818's raw audio out is muted before switching high: otherwise it would be heard without
+// squelch. The broadcast path must also stay high with no channel, while the channel receiver is suspended.
 #define BROADCAST_PATH_SETTLE_MS 10
 #define BROADCAST_AMP_STOP_MS    20
 
 void radio_broadcast_amp(bool on)
 {
-    if (on && rs.has_channel && !is_analog() && !audio_sw_broadcast) {
-        trx_dmr_af(false);
+    if (on && !audio_sw_broadcast) {
+        if (rs.has_channel && !is_analog()) {
+            trx_dmr_af(false);
+        }
         taskENTER_CRITICAL();
         audio_sw_broadcast = true;
         audio_switch();
