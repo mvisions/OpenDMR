@@ -2,6 +2,11 @@
 
 [中文](README.md) · **[Installation guide](docs/installation.en.md)** · **[User manual](docs/manual.en.md)** · [Support OpenDMR](#support-opendmr)
 
+**[0.11.3 experimental: downloads](https://github.com/mvisions/OpenDMR/releases/tag/v0.11.3)** · [Instructions in eight languages](README.md).
+Use the update ZIP for a radio already running OpenDMR, or the full ZIP and its backup guide for a first installation.
+The new CPS can store NXDN AES-128/256 test keys. **Selecting AES does not encrypt PTT transmissions.**
+Encrypted reception is incomplete, and this build has not been validated on hardware.
+
 Open firmware for the **Baofeng DM-32 / DM-32UV** (SoC **HR_C7000** = CK803S CPU + DMR modem + audio codec).
 The source is open: free to use, change and share for non-commercial purposes; commercial use needs the author's
 permission (see "Licences").

@@ -2,6 +2,28 @@
 
 [English](README.en.md) · **[安装手册](docs/installation.md)** · **[使用说明书](docs/manual.md)** · [支持这个项目](#支持这个项目)
 
+<!-- prerelease-0.11.3:start -->
+## [OpenDMR 0.11.3 — experimental · Baofeng DM-32 / DM-32UV](https://github.com/mvisions/OpenDMR/releases/tag/v0.11.3)
+
+[First install / Instalación desde cero](https://github.com/mvisions/OpenDMR/releases/download/v0.11.3/OpenDMR-0.11.3.zip) · [Update / Actualización](https://github.com/mvisions/OpenDMR/releases/download/v0.11.3/OpenDMR-0.11.3-update.zip) · [CPS](https://github.com/mvisions/OpenDMR/releases/download/v0.11.3/OpenDMR-0.11.3-cps.zip) · [Languages / Idiomas](https://github.com/mvisions/OpenDMR/releases/download/v0.11.3/OpenDMR-0.11.3-languages.zip) · [SHA-256](https://github.com/mvisions/OpenDMR/releases/download/v0.11.3/SHA256SUMS.txt)
+
+**Español.** Si la radio ya arranca con OpenDMR, usa **Update**. Si conserva el firmware de fábrica, usa **First install**, descomprime el ZIP y sigue la guía incluida. Antes de escribir, lee dos veces *cada una* de las dos memorias SPI y comprueba que las lecturas coincidan: la calibración es propia de cada radio. El CPS nuevo permite programar canales NXDN con claves de prueba AES-128 o AES-256 sin quitar Type-1. **Al pulsar PTT se transmite en claro incluso con AES seleccionado.** La recepción AES está incompleta y no se ha verificado la interoperabilidad con otros equipos. No compartas codeplugs ni CSV con claves reales.
+
+**English.** Use **Update** if the radio already boots OpenDMR. For a stock radio, extract **First install** and follow the enclosed guide. Before writing, read each SPI flash chip twice and compare the two reads of each chip; calibration is unique to the radio. The new CPS programs NXDN AES-128 and AES-256 test keys alongside Type-1. **PTT still transmits in clear, even with AES selected.** AES reception is incomplete; interoperability has not been verified. Do not share codeplugs or CSVs containing real keys.
+
+**简体中文。** 已运行 OpenDMR 的电台请选择 **Update**；原厂固件请选择 **First install**，解压并按包内指南操作。写入前，两颗 SPI 闪存各读取两次，分别比对；校准数据仅适用于本机。新 CPS 保留 Type-1，并支持设置 NXDN AES-128/256 测试密钥。**即使选择 AES，按 PTT 仍会明文发射。** 加密接收尚未完成，也未验证与其他电台的互通性。请勿分享含真实密钥的码表或 CSV。
+
+**Русский.** Если на рации уже работает OpenDMR, выберите **Update**. Для заводской прошивки распакуйте **First install** и следуйте инструкции. До записи дважды считайте каждую из двух микросхем SPI и сравните копии: калибровка индивидуальна. Новый CPS сохраняет Type-1 и позволяет задать тестовые ключи NXDN AES-128/256. **Даже при выборе AES передача по PTT идёт открытым текстом.** Приём AES не завершён; совместимость с другими рациями не проверена. Не публикуйте файлы настроек или CSV с настоящими ключами.
+
+**Deutsch.** Läuft OpenDMR bereits, wähle **Update**. Bei Werksfirmware entpacke **First install** und folge der Anleitung. Lies vor dem Schreiben beide SPI-Speicher jeweils zweimal aus und vergleiche die Kopien; die Kalibrierung gehört zu diesem Gerät. Das neue CPS behält Type-1 bei und unterstützt NXDN-Testschlüssel für AES-128/256. **PTT sendet auch bei gewähltem AES unverschlüsselt.** Der AES-Empfang ist unvollständig, die Zusammenarbeit mit anderen Geräten nicht bestätigt. Keine Codeplugs oder CSV-Dateien mit echten Schlüsseln weitergeben.
+
+**Français.** Si OpenDMR démarre déjà, choisissez **Update**. Pour un poste d’origine, décompressez **First install** et suivez le guide. Avant toute écriture, lisez deux fois chacune des deux mémoires SPI et comparez les copies : l’étalonnage est propre au poste. Le nouveau CPS conserve Type-1 et permet de saisir des clés de test NXDN AES-128/256. **Même avec AES sélectionné, le PTT émet en clair.** La réception AES est incomplète et l’interopérabilité n’a pas été vérifiée. Ne partagez pas de codeplug ni de CSV contenant de vraies clés.
+
+**Italiano.** Se la radio avvia già OpenDMR, usa **Update**. Per una radio con firmware di fabbrica, estrai **First install** e segui la guida. Prima di scrivere, leggi due volte ciascuna delle due memorie SPI e confronta le copie: la calibrazione è specifica della radio. Il nuovo CPS mantiene Type-1 e permette di impostare chiavi di prova NXDN AES-128/256. **Anche selezionando AES, il PTT trasmette in chiaro.** La ricezione AES è incompleta e l’interoperabilità non è stata verificata. Non condividere codeplug o CSV con chiavi reali.
+
+**Türkçe.** Telsiz zaten OpenDMR ile açılıyorsa **Update** paketini kullanın. Fabrika yazılımı için **First install** paketini açıp içindeki kılavuzu izleyin. Yazmadan önce iki SPI belleğin her birini ikişer kez okuyup kopyaları karşılaştırın; kalibrasyon cihaza özeldir. Yeni CPS, Type-1 seçeneğini korur ve NXDN AES-128/256 test anahtarları girmenizi sağlar. **AES seçilse bile PTT ile şifresiz yayın yapılır.** AES alımı tamamlanmamıştır; diğer telsizlerle uyumluluk doğrulanmamıştır. Gerçek anahtar içeren codeplug veya CSV dosyalarını paylaşmayın.
+<!-- prerelease-0.11.3:end -->
+
 **Baofeng DM-32 / DM-32UV**（SoC **HR_C7000** = CK803S CPU + DMR 调制解调 + 音频编解码）的开源固件。
 源码公开：非商业用途可以自由使用、修改、传播；商用须经作者同意（见「许可」）。
 
