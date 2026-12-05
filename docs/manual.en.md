@@ -373,6 +373,9 @@ While transmitting:
 - Radio options: Scan delay (how long it stays), Scan dwell (the time on each channel / frequency), P25 scan speed
   (Global / 250 ms / 500 ms / 1 s), Scan mode (Hold / Pause / Stop), Scan On Boot. Global uses Scan dwell; the
   other P25 values override it only while scanning P25.
+- With Scan On Boot enabled, the channel or VFO home screen starts its scan once after power-on, after any PIN or
+  boot screen. A key or knob action cancels it; it does not start with dual watch or when the radio starts on the FM
+  radio. The setting takes effect at the next power-on.
 - DMR, P25 and NXDN channels take at least 50 ms each; where the signal strength rises over the noise, the scan waits up to
   0.4 s for the DMR sync (P25: a data unit), then up to 3 s for the audio, so it also stops in the middle of a call.
 
