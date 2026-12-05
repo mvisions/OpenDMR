@@ -118,6 +118,11 @@ bool trx_locked(void)
     return locked_at_start;
 }
 
+bool trx_rx_locked_now(void)
+{
+    return drv_known && drv->synthesizer_locked();
+}
+
 const char *trx_chip_name(void)
 {
     return drv_known ? drv->name : NULL;

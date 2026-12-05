@@ -90,6 +90,13 @@ static volatile uint8_t noise_raw = 255;
 static uint8_t samples[SIGNAL_SAMPLES];
 static uint8_t sample_index = 0;
 static volatile uint8_t signal_shown = 0;
+static volatile uint32_t hf_unlocked_freq;
+static uint8_t hf_lock_samples;
+
+bool radio_hf_no_lock(uint32_t frequency)
+{
+    return hf_unlocked_freq == frequency && frequency != 0;
+}
 
 /* Channel facts */
 
@@ -218,6 +225,7 @@ void rx_settle(uint32_t ms)
 // Receive on the channel: radioSetRx(), radioSetFrequency(), radioSetIF()
 void receive_on(void)
 {
+    hf_lock_samples = 0;
     bool wide = is_wide();
 
     modem_pa_drive(0);
@@ -303,6 +311,10 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
     // whole set up below closed the squelch at each step: a gap and a click in a satellite's downlink every few
     // seconds, #104)
     if (valid && rs.has_channel && was_analog && only_retuned(next)) {
+        if (codeplug_is_hf(next->rx_freq)) {
+            squelch_close();
+            hf_lock_samples = 0;
+        }
         rs.channel.rx_freq = next->rx_freq;
         rs.channel.tx_freq = next->tx_freq;
         lna(true, rs.channel.rx_freq);
@@ -620,6 +632,28 @@ void RAM_CODE squelch_check(void)
     bool open;
     bool close;
 
+    if (codeplug_is_hf(rs.channel.rx_freq)) {
+        // One transient lock indication is possible during tuning. Never open monitor or squelch on it.
+        if (!trx_rx_locked_now()) {
+            hf_lock_samples = 0;
+            if (hf_unlocked_freq != rs.channel.rx_freq) {
+                hf_unlocked_freq = rs.channel.rx_freq;
+                post_signal();
+            }
+        } else if (hf_lock_samples < 3) {
+            hf_lock_samples++;
+        }
+        if (hf_lock_samples < 3) {
+            if (rs.has_carrier || rs.speaker_open) {
+                squelch_close();
+            }
+            return;
+        }
+        if (hf_unlocked_freq != 0) {
+            hf_unlocked_freq = 0;
+            post_signal();
+        }
+    }
     trx_read_signal(&signal, &noise);
     signal_raw = signal;
     noise_raw = noise;

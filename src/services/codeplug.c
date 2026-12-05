@@ -611,7 +611,7 @@ bool codeplug_read_vfo(int vfo, codeplug_channel_t *channel)
 
     channel_from_codeplug(channel);
     channel->not_in_codeplug_flag = ((vfo == CODEPLUG_VFO_A) ? 0x01 : 0x03);
-    if (!ok || !codeplug_frequency_is_valid(channel->rx_freq) || !codeplug_frequency_is_valid(channel->tx_freq)) {
+    if (!ok || !codeplug_vfo_rx_valid(channel->rx_freq, channel->mode) || !codeplug_frequency_is_valid(channel->tx_freq)) {
         channel->mode = CODEPLUG_MODE_FM;
         channel->rx_freq = channel->tx_freq = VFO_DEFAULT_FREQUENCY;
         channel->rx_tone = channel->tx_tone = CODEPLUG_CSS_NONE;

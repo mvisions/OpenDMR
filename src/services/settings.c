@@ -149,7 +149,7 @@ static bool location_ok(uint32_t fixed, uint32_t max_degrees)
 // A VFO scan limit: 0 (none) or a frequency of a band
 static bool scan_limit_ok(uint32_t frequency)
 {
-    return (frequency == 0) || codeplug_frequency_is_valid(frequency);
+    return (frequency == 0) || codeplug_is_hf(frequency) || codeplug_frequency_is_valid(frequency);
 }
 
 // The APRS beaconing fields, each in the range of its option (aprs_options.c)

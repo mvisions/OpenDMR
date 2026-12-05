@@ -122,6 +122,7 @@ bool radio_channel_busy(void);  // received audio, or on a digital channel any s
 bool radio_channel_quiet(void); // not busy for RADIO_QUIET_MS (a UI_DATA_SIGNAL when it becomes true)
 uint8_t radio_signal(void);    // RSSI, averaged for showing (dBm = value - 177 on VHF, - 167 on UHF)
 int radio_signal_dbm(void);
+bool radio_hf_no_lock(uint32_t frequency);
 uint8_t radio_signal_raw(void); // the last reading (the RSSI screen)
 uint8_t radio_noise(void);      // the last noise reading (the RSSI screen)
 // The monitor (#313): an analog channel's squelch held open, CTCSS / DCS not checked, while the radio is on this

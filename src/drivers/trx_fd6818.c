@@ -32,6 +32,7 @@
  * (DM32.01.L01.048).
  */
 
+#include "codeplug.h"
 #include "trx_driver.h"
 #include "trx_fd68xx.h"
 
@@ -126,6 +127,11 @@ static void set_demod(trx_demod_t demod)
 
 static void set_band(uint32_t frequency)
 {
+    // The stock table ends near 16 MHz. For the experimental HF dial, try the lowest known divider,
+    // never the stale VHF/UHF divider. Actual lock is checked in the RX task, not inferred from this choice.
+    if (codeplug_is_hf(frequency)) {
+        frequency = bands[(sizeof(bands) / sizeof(bands[0])) - 1].from;
+    }
     for (unsigned i = 0; i < (sizeof(bands) / sizeof(bands[0])); i++) {
         if (frequency >= bands[i].from) {
             trx_spi_write(0x1A, bands[i].reg_1a);

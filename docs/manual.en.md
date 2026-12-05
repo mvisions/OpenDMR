@@ -187,6 +187,17 @@ stayed under it for 0.2 s (AM) or 0.5 s (USB, LSB), so the pauses in speech don'
 tunes 100 Hz a click; tune to the suppressed carrier (e.g. 144.300 MHz), then a little either way until the voice sounds
 right. The mode is kept with the channel and the VFO; the CPS sees such a channel as analog.
 
+**Experimental HF VFO (7.00000–14.00000 MHz, receive only).** On the VFO, select USB or LSB with `SK1 + *`.
+Select the upper **RX** line (`SK2 + Up`). Enter all eight digits, including the leading zeros: `00710000`
+for **7.10000 MHz**, or `01400000` for **14.00000 MHz**. The knob tunes in 100 Hz steps. Within this range
+the mode key switches only between USB and LSB. Enter a normal VHF/UHF RX frequency to use the other modes again.
+Neither the TX dial nor memory channels gain an HF band. The separate TX frequency is left unchanged; PTT is blocked.
+
+The receiver attempts to tune the actual HF frequency. `RF NO LOCK` means the radio's synthesizer did not lock:
+audio stays muted, even with the squelch open. No warning is **not** proof of reception. To test, use 0% squelch
+and a known weak SSB signal; change or remove the signal and check that the audio follows it. Direct HF reception
+and sensitivity have not been verified on an unmodified DM-32/DM-32UV.
+
 **108 – 137 MHz (aviation) is receive only**, in any mode: set AM (SK1 + \*) to listen. The radio's front end is made for
 137 MHz and up, so it is less sensitive there; the PTT shows "OUT OF BAND".
 

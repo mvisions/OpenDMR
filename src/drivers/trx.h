@@ -41,6 +41,7 @@ void trx_post_init(void); // after the modem init
 // The synthesizer locked at power on with the chip's values (0x0C bit 9, 145 MHz receive); false: no transmitting
 // at all (the values are wrong for this chip)
 bool trx_locked(void);
+bool trx_rx_locked_now(void); // live synthesizer status; read only from the radio task
 const char *trx_chip_name(void); // "FD6818", "FD6818B"; NULL: an unknown ID (then the FD6818's values)
 void trx_start_ids(uint16_t *id, uint16_t *reg_3d); // 0x00 (the ID) and 0x3D as read at power on
 bool trx_rx_inverted(void); // the HR_C7000's RF_MODE receive inversion (bit 15), by the chip

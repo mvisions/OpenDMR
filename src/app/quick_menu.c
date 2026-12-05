@@ -401,6 +401,11 @@ static void add_to_zone(void)
 
 static void select_item(item_t item)
 {
+    if (((item == QM_SWAP) || (item == QM_RX_TO_TX) || (item == QM_VFO_TO_CHANNEL) || (item == QM_VFO_TO_NEW)) &&
+        codeplug_is_hf(vfo_screen_vfo(vfo_screen_current())->rx_freq)) {
+        ui_key_beep(SOUND_ERROR);
+        return; // HF belongs to VFO RX only; don't copy it into TX or a memory channel
+    }
     if (((item == QM_VFO_TO_CHANNEL) || (item == QM_VFO_TO_NEW)) && (confirming < 0)) {
         confirming = (int)item;
         return;

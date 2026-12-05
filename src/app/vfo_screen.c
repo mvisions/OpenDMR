@@ -35,7 +35,7 @@
  * Keys (as the main firmware on the DM-32):
  *   UP / DOWN, rotary   the chosen frequency one step up / down (held: repeat); SK2 + UP / DOWN (keymap.c) chooses
  *                       the RX (upper) or the TX (lower) one: in white, its step digit underlined, the one digits enter
- *   0 - 9               frequency entry (8 digits, xxx.xxxxx MHz; not 0 first); then the left key or the 8th digit
+ *   0 - 9               frequency entry (8 digits, xxx.xxxxx MHz; leading 0 for SSB RX); then the left key or 8th digit
  *                       sets it, LEFT deletes a digit, the right key cancels
  *   SK1 + SK2 held      shows the frequencies swapped (reverse repeater)
  *   left key            menu; held: VFO quick menu; SK2 + left key: channel details of the VFO
@@ -130,7 +130,7 @@ static unsigned step_of(const codeplug_channel_t *v)
 
 // The bands of the radio (codeplug_frequency_is_valid()), to go from the end of one to the next with the knob
 static const uint32_t band_edges[][2] = {
-    {10800000, 13699750}, {13700000, 18000000}, {20000000, 27997500}, {28000000, 52000000}};
+    {VFO_HF_MIN, VFO_HF_MAX}, {10800000, 13699750}, {13700000, 18000000}, {20000000, 27997500}, {28000000, 52000000}};
 
 static codeplug_channel_t vfos[2];  // 2 x 64 bytes
 static codeplug_channel_t radio_ch; // the channel for the radio: the VFO with its TG (tx_target_apply())
@@ -369,11 +369,11 @@ static void step_frequency(int steps, bool tx_frequency)
         }
     } else {
         rx += increment;
-        if (!codeplug_frequency_is_valid(rx)) {
+        if (!codeplug_vfo_rx_valid(rx, v->mode)) {
             int count = (int)(sizeof(band_edges) / sizeof(band_edges[0]));
             int band = -1;
 
-            for (int i = 0; i < count; i++) {
+            for (int i = codeplug_mode_is_ssb(v->mode) ? 0 : 1; i < count; i++) {
                 if ((increment > 0) ? ((band < 0) && (band_edges[i][0] > rx)) : (band_edges[i][1] < rx)) {
                     band = i;
                 }
@@ -394,7 +394,7 @@ static bool set_frequency(uint32_t frequency)
 {
     codeplug_channel_t *v = vfo();
 
-    if (!codeplug_frequency_is_valid(frequency)) {
+    if (editing_tx ? !codeplug_frequency_is_valid(frequency) : !codeplug_vfo_rx_valid(frequency, v->mode)) {
         return false;
     }
     if (editing_tx) {
@@ -413,7 +413,8 @@ static bool handle_entry(const ui_event_t *ev)
     uint8_t sides = (UI_MODIFIER_SK1 | UI_MODIFIER_SK2);
 
     if (!digit_entry_active(&entry)) {
-        if ((ev->type != UI_EVENT_KEY_PRESS) || (digit <= 0) || (held & sides)) { // nothing under 100 MHz
+        if ((ev->type != UI_EVENT_KEY_PRESS) || (digit < 0) || (held & sides) ||
+            ((digit == 0) && (editing_tx || !codeplug_mode_is_ssb(vfo()->mode)))) {
             return false;
         }
     } else if ((digit >= 0) && (held & sides)) {
@@ -442,6 +443,13 @@ static void scan_range(uint32_t *low, uint32_t *high)
 
     *low = settings.vfo_scan_low[n];
     *high = settings.vfo_scan_high[n];
+    if (codeplug_is_hf(rx)) {
+        if (!((*low < *high) && codeplug_is_hf(*low) && codeplug_is_hf(*high))) {
+            *low = VFO_HF_MIN;
+            *high = VFO_HF_MAX;
+        }
+        return;
+    }
     if ((*low < *high) && codeplug_frequency_is_valid(*low) && codeplug_frequency_is_valid(*high)) {
         return;
     }
@@ -463,7 +471,9 @@ static scan_kind_t scan_kind(void)
 
 static uint32_t scan_dwell(void)
 {
-    return scan_dwell_ms(scan_kind());
+    uint32_t ms = scan_dwell_ms(scan_kind());
+    // Give the HF receiver three signal samples (25 ms each) to establish lock before scanning on.
+    return (codeplug_is_hf(vfo()->rx_freq) && (ms < 100)) ? 100 : ms;
 }
 
 int vfo_screen_scanning(void)
@@ -552,7 +562,7 @@ static void toggle_mode(void)
 {
     codeplug_channel_t *v = vfo();
 
-    v->mode = codeplug_mode_step(v->mode, 1);
+    v->mode = codeplug_vfo_step_mode(v->rx_freq, v->mode, 1);
     ui_key_beep((v->mode == CODEPLUG_MODE_FM) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY);
     changed();
 }
@@ -1081,8 +1091,13 @@ static void draw(void)
     // Which VFO, the step
     snprintf(buffer, sizeof(buffer), "VFO %c", (vfo_screen_current() == 0) ? 'A' : 'B');
     font_draw_text(WIDGET_MARGIN, TOP_Y, buffer, &font_roboto17_bold, FONT_ALIGN_LEFT, theme_colour(THEME_COLOUR_TEXT));
-    snprintf(buffer, sizeof(buffer), "%s %u.%uk", text(TEXT_STEPFREQ), step / 100, (step % 100) / 10);
-    draw_text(FB_WIDTH - WIDGET_MARGIN, TOP_Y, buffer, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
+    if (codeplug_is_hf(v->rx_freq) && radio_hf_no_lock(v->rx_freq)) {
+        draw_text(FB_WIDTH - WIDGET_MARGIN, TOP_Y, text(TEXT_RF_NO_LOCK), &font_roboto17, FONT_ALIGN_RIGHT,
+                  THEME_COLOUR_WARNING);
+    } else {
+        snprintf(buffer, sizeof(buffer), "%s %u.%uk", text(TEXT_STEPFREQ), step / 100, (step % 100) / 10);
+        draw_text(FB_WIDTH - WIDGET_MARGIN, TOP_Y, buffer, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
+    }
 
     // The receive and the transmit frequencies, as large; the one the keys change white, its step digit underlined. While
     // scanning, the range instead of the transmit one.

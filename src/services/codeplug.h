@@ -481,6 +481,25 @@ int codeplug_set_all_power(uint8_t power);
 // The frequency (10 Hz) is in one of the bands of the radio (RADIO_HARDWARE_FREQUENCY_BANDS of the main firmware)
 bool codeplug_frequency_is_valid(uint32_t frequency);
 
+// Experimental direct HF reception on the VFO only; do not extend the normal channel/TX band table.
+#define VFO_HF_MIN 700000u
+#define VFO_HF_MAX 1400000u
+static inline bool codeplug_is_hf(uint32_t frequency)
+{
+    return (frequency >= VFO_HF_MIN) && (frequency <= VFO_HF_MAX);
+}
+
+static inline bool codeplug_vfo_rx_valid(uint32_t frequency, uint8_t mode)
+{
+    return (codeplug_mode_is_ssb(mode) && codeplug_is_hf(frequency)) || codeplug_frequency_is_valid(frequency);
+}
+
+static inline uint8_t codeplug_vfo_step_mode(uint32_t rx, uint8_t mode, int direction)
+{
+    return codeplug_is_hf(rx) ? ((mode == CODEPLUG_MODE_USB) ? CODEPLUG_MODE_LSB : CODEPLUG_MODE_USB)
+                              : codeplug_mode_step(mode, direction);
+}
+
 // ... and the radio may transmit there (not in the receive only aviation band, 108 - 137 MHz)
 bool codeplug_frequency_can_transmit(uint32_t frequency);
 

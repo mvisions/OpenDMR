@@ -331,7 +331,8 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
             break;
         case ITEM_MODE: // FM, AM, USB, LSB, DMR (DMR is 12.5 kHz)
         {
-            uint8_t mode = codeplug_mode_step(edit->mode, direction);
+            uint8_t mode = (ref < 0) ? codeplug_vfo_step_mode(edit->rx_freq, edit->mode, direction)
+                                     : codeplug_mode_step(edit->mode, direction);
 
             if ((edit->mode == CODEPLUG_MODE_NXDN) && (mode != CODEPLUG_MODE_NXDN)) {
                 codeplug_set_nxdn_scrambler_enabled(edit, false);
@@ -791,11 +792,15 @@ static bool entry_set(uint32_t value)
             return false;
         }
         codeplug_set_nxdn_scrambler_key_id(edit, (uint8_t)value);
-    } else if (!codeplug_frequency_is_valid(value)) {
-        return false;
     } else if (entry_item == ITEM_RX) {
+        if ((ref < 0) ? !codeplug_vfo_rx_valid(value, edit->mode) : !codeplug_frequency_is_valid(value)) {
+            return false;
+        }
         edit->rx_freq = value;
     } else {
+        if (!codeplug_frequency_is_valid(value)) {
+            return false;
+        }
         edit->tx_freq = value;
     }
     return true;
@@ -952,7 +957,8 @@ static bool handle(const ui_event_t *ev)
 
     if ((ev->type == UI_EVENT_KEY_PRESS) && (digit >= 0) && !(ev->modifiers & UI_MODIFIER_SK2)) {
         if (is_number_item(item) && ((item == ITEM_DMR_ID) || (item == ITEM_NXDN_SCRAMBLER_KEY) ||
-                                     (item == ITEM_NXDN_SCRAMBLER_KEY_ID) || (digit != 0))) {
+                                     (item == ITEM_NXDN_SCRAMBLER_KEY_ID) || (digit != 0) ||
+                                     ((ref < 0) && (item == ITEM_RX) && codeplug_mode_is_ssb(edit->mode)))) {
             bool frequency = (item == ITEM_RX) || (item == ITEM_TX);
 
             entry = (digit_entry_t){.max = DIGITS, .dot_after = (frequency ? FREQ_DOT_AFTER : 0),
