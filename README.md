@@ -2,6 +2,30 @@
 
 [English](README.en.md) · **[安装手册](docs/installation.md)** · **[使用说明书](docs/manual.md)** · [支持这个项目](#支持这个项目)
 
+<!-- prerelease-0.12.30:start -->
+## [OpenDMR 0.12.30 — experimental HF VFO · Baofeng DM-32 / DM-32UV](https://github.com/mvisions/OpenDMR/releases/tag/v0.12.30)
+
+[First install](https://github.com/mvisions/OpenDMR/releases/download/v0.12.30/OpenDMR-0.12.30.zip) · [Update](https://github.com/mvisions/OpenDMR/releases/download/v0.12.30/OpenDMR-0.12.30-update.zip) · [CPS](https://github.com/mvisions/OpenDMR/releases/download/v0.12.30/OpenDMR-0.12.30-cps.zip) · [Languages](https://github.com/mvisions/OpenDMR/releases/download/v0.12.30/OpenDMR-0.12.30-languages.zip) · [SHA-256](https://github.com/mvisions/OpenDMR/releases/download/v0.12.30/SHA256SUMS.txt)
+
+**Español.** VFO → USB o LSB (`SK1 + *`) → RX (`SK2 + ↑`). Escribe `00710000` para 7,10000 MHz o `01400000` para 14,00000 MHz. Solo recepción: el PTT está bloqueado. `RF NO LOCK` indica que el sintetizador no ha enganchado. La recepción directa con antena en una radio de serie no está verificada.
+
+**English.** Select USB or LSB on the VFO, select RX and enter eight digits. Both ends of 7–14 MHz are included. PTT is blocked. With `RF NO LOCK`, the audio stays muted. Direct HF reception on stock hardware is unverified.
+
+**简体中文。** 在 VFO 中选择 USB 或 LSB 和 RX，输入八位数字。7–14 MHz 仅供接收。未验证未改装电台的直接短波接收能力。
+
+**Русский.** В VFO выберите USB или LSB, строку RX и введите восемь цифр. Диапазон 7–14 МГц — только приём. Приём на серийной рации не подтверждён.
+
+**Deutsch.** Im VFO USB oder LSB und die RX-Zeile wählen, dann acht Ziffern eingeben. 7–14 MHz nur für Empfang; direkter Empfang mit Serienhardware ist nicht bestätigt.
+
+**Français.** Dans le VFO, choisir USB ou LSB, sélectionner RX, puis saisir huit chiffres. 7–14 MHz en réception seule ; la réception sur un poste d’origine n’a pas été vérifiée.
+
+**Italiano.** Nel VFO scegliere USB o LSB, selezionare RX e digitare otto cifre. 7–14 MHz solo in ricezione. La ricezione su una radio di serie non è stata verificata.
+
+**Türkçe.** VFO’da USB veya LSB’yi ve RX satırını seçip sekiz rakam girin. 7–14 MHz yalnızca alım içindir. Değiştirilmemiş telsizde doğrudan HF alımı doğrulanmamıştır.
+
+As in 0.11.3, selecting NXDN AES does **not** encrypt PTT transmissions.
+<!-- prerelease-0.12.30:end -->
+
 <!-- prerelease-0.11.3:start -->
 ## [OpenDMR 0.11.3 — experimental · Baofeng DM-32 / DM-32UV](https://github.com/mvisions/OpenDMR/releases/tag/v0.11.3)
 

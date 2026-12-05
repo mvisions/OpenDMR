@@ -2,7 +2,11 @@
 
 [中文](README.md) · **[Installation guide](docs/installation.en.md)** · **[User manual](docs/manual.en.md)** · [Support OpenDMR](#support-opendmr)
 
-**[0.11.3 experimental: downloads](https://github.com/mvisions/OpenDMR/releases/tag/v0.11.3)** · [Instructions in eight languages](README.md).
+**[0.12.30 experimental: 7–14 MHz USB/LSB receive VFO](https://github.com/mvisions/OpenDMR/releases/tag/v0.12.30)** · [Instructions in eight languages](README.md).
+Select USB or LSB and the RX line, then enter `00710000` for 7.10000 MHz. HF transmission is blocked.
+`RF NO LOCK` means the synthesizer could not lock. Direct HF reception on an unmodified radio has not been verified.
+
+**[Previous release: 0.11.3](https://github.com/mvisions/OpenDMR/releases/tag/v0.11.3)**.
 Use the update ZIP for a radio already running OpenDMR, or the full ZIP and its backup guide for a first installation.
 The new CPS can store NXDN AES-128/256 test keys. **Selecting AES does not encrypt PTT transmissions.**
 Encrypted reception is incomplete, and this build has not been validated on hardware.
