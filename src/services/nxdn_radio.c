@@ -66,6 +66,7 @@
 #include "voice_play.h"
 #include "afrx.h"
 #include "nxdn_scrambler.h"
+#include "nxdn_aes.h"
 
 #define PCM_FRAMES     16   // 320 ms of decoded voice
 #define PLAY_START     4    // frames queued before the playback starts: they come 4 at a time every 80 ms (an NXDN
@@ -129,8 +130,12 @@ static bool channel_scrambler_enabled;
 static uint16_t channel_scrambler_key;
 static uint8_t channel_scrambler_key_id = CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT;
 static nxdn_scrambler_t scrambler;
-static uint8_t frame_keystream[NXDN_SCRAMBLER_BITS_PER_FRAME];
+static uint8_t frame_keystream[4 * 49];
 static bool frame_keystream_valid;
+static nxdn_aes_ofb_t aes_ofb;
+static bool aes_ofb_valid;
+static uint8_t aes_key[32];
+static uint8_t aes_key_length;
 static bool ignored; // the call on the air is not for us (another unit called, another RAN)
 static TickType_t last_voice;
 static volatile TickType_t heard_at;
@@ -177,13 +182,17 @@ static void channel_scrambler_update(void)
 {
     codeplug_channel_t channel;
 
-    channel_scrambler_enabled = radio_get_channel(&channel) && codeplug_nxdn_scrambler_enabled(&channel);
+    channel_scrambler_enabled = radio_get_channel(&channel) &&
+                                (codeplug_nxdn_scrambler_enabled(&channel) || codeplug_nxdn_aes_enabled(&channel));
     if (channel_scrambler_enabled) {
-        channel_scrambler_key = codeplug_nxdn_scrambler_key(&channel);
-        channel_scrambler_key_id = codeplug_nxdn_scrambler_key_id(&channel);
+        channel_scrambler_key = codeplug_nxdn_scrambler_enabled(&channel) ? codeplug_nxdn_scrambler_key(&channel) : 0;
+        channel_scrambler_key_id = codeplug_nxdn_scrambler_enabled(&channel)
+                                       ? codeplug_nxdn_scrambler_key_id(&channel)
+                                       : codeplug_nxdn_aes_key_id(&channel);
     } else {
         channel_scrambler_key = 0;
         channel_scrambler_key_id = CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT;
+        aes_ofb_valid = false;
     }
 }
 
@@ -247,6 +256,15 @@ static void message(const uint8_t *msg, int len, uint8_t ran)
     if (((msg[0] & 0x3F) == NXDN_MSG_VCALL) && (len >= 8)) {
         call_cipher = (uint8_t)(msg[7] >> 6);
         call_key_id = (uint8_t)(msg[7] & 0x3F);
+    } else if (((msg[0] & 0x3F) == 0x03) && (len >= 10) && channel_scrambler_enabled) {
+        uint8_t id = (uint8_t)(msg[1] & 0x3F);
+        if (((msg[1] >> 6) == 3) && (id == channel_scrambler_key_id) &&
+            nxdn_aes_key_read(id, aes_key, &aes_key_length)) {
+            nxdn_aes_ofb_reset(&aes_ofb, aes_key, aes_key_length, &msg[2]);
+            aes_ofb_valid = true;
+            call_cipher = 3;
+            call_key_id = id;
+        }
     }
 }
 
@@ -262,7 +280,17 @@ static void voice(const uint8_t ambe[9], unsigned slot)
     memcpy(nxdn_vch_log[nxdn_vch_log_n % VCH_LOG], ambe, 9);
     nxdn_vch_log_n++;
     uint32_t t0 = systime_get_us();
-    if (frame_keystream_valid && (call_cipher == 1) && channel_scrambler_enabled &&
+    if (frame_keystream_valid && (call_cipher == 3) && aes_ofb_valid &&
+        (call_key_id == channel_scrambler_key_id) && (slot < 4)) {
+        uint8_t d49[49];
+
+        (void)ambe_decode_frame(ambe, d49);
+        for (unsigned i = 0; i < 49; i++) d49[i] ^= frame_keystream[(slot * 49) + i];
+        uint8_t descrambled[9];
+
+        ambe_encode_frame(d49, descrambled);
+        vocoderDecodeFrame(descrambled, out);
+    } else if (frame_keystream_valid && (call_cipher == 1) && channel_scrambler_enabled &&
         (call_key_id == channel_scrambler_key_id) && (channel_scrambler_key != 0) && (slot < 4)) {
         uint8_t d49[49];
 
@@ -304,6 +332,7 @@ static void on_frame(void *ctx, const nxdn_frame_t *f)
     heard_at = xTaskGetTickCount();
     channel_scrambler_update();
     frame_keystream_valid = false;
+    aes_ofb_valid = false;
     if (f->lich_ok && channel_scrambler_enabled && (channel_scrambler_key != 0)) {
         if (f->sacch_ok && ((f->sacch_sr >> 6) == 3)) {
             nxdn_scrambler_reset(&scrambler, channel_scrambler_key);
@@ -332,6 +361,10 @@ static void on_frame(void *ctx, const nxdn_frame_t *f)
                 ignored = false; // judged again from this one
                 message(f->facch[h], 10, (uint8_t)(f->sacch_sr & 0x3F));
             }
+        }
+        if (call_cipher == 3 && aes_ofb_valid) {
+            for (unsigned i = 0; i < 4 * 49; i++) frame_keystream[i] = nxdn_aes_ofb_next(&aes_ofb);
+            frame_keystream_valid = true;
         }
         if (nxdn_sacch_add(&super, f, msg)) {
             ignored = false;

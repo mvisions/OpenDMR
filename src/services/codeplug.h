@@ -191,6 +191,9 @@ static inline void codeplug_set_nxdn_ran(codeplug_channel_t *channel, uint8_t ra
 // hold the 15-bit key. Other modes keep their existing meanings for these fields.
 #define CODEPLUG_NXDN_SCRAMBLER_TAG            0x40
 #define CODEPLUG_NXDN_SCRAMBLER_TAG_MASK       0xC0
+#define CODEPLUG_NXDN_AES_TAG                  0x80
+#define CODEPLUG_NXDN_AES256_TAG              0xC0
+#define CODEPLUG_NXDN_AES_TAG_MASK             0xC0
 #define CODEPLUG_NXDN_SCRAMBLER_KEY_MAX        32767
 #define CODEPLUG_NXDN_SCRAMBLER_KEY_ID_DEFAULT 1
 #define CODEPLUG_NXDN_SCRAMBLER_KEY_ID_MAX     63
@@ -198,6 +201,37 @@ static inline bool codeplug_nxdn_scrambler_enabled(const codeplug_channel_t *cha
 {
     return (channel->mode == CODEPLUG_MODE_NXDN) &&
            ((channel->unused2 & CODEPLUG_NXDN_SCRAMBLER_TAG_MASK) == CODEPLUG_NXDN_SCRAMBLER_TAG);
+}
+static inline bool codeplug_nxdn_aes_enabled(const codeplug_channel_t *channel)
+{
+    return (channel->mode == CODEPLUG_MODE_NXDN) &&
+           (((channel->unused2 & CODEPLUG_NXDN_AES_TAG_MASK) == CODEPLUG_NXDN_AES_TAG) ||
+            ((channel->unused2 & CODEPLUG_NXDN_AES_TAG_MASK) == CODEPLUG_NXDN_AES256_TAG));
+}
+static inline bool codeplug_nxdn_aes256_enabled(const codeplug_channel_t *channel)
+{
+    return (channel->mode == CODEPLUG_MODE_NXDN) &&
+           ((channel->unused2 & CODEPLUG_NXDN_AES_TAG_MASK) == CODEPLUG_NXDN_AES256_TAG);
+}
+static inline void codeplug_set_nxdn_aes_enabled(codeplug_channel_t *channel, bool enabled)
+{
+    if (enabled) {
+        uint8_t key_id = codeplug_nxdn_aes_enabled(channel) ? (uint8_t)(channel->unused2 & 0x3F) : 1;
+        if (key_id == 0 || key_id > CODEPLUG_NXDN_SCRAMBLER_KEY_ID_MAX) key_id = 1;
+        channel->unused2 = (uint8_t)(CODEPLUG_NXDN_AES_TAG | key_id);
+    } else if (codeplug_nxdn_aes_enabled(channel)) {
+        channel->unused2 = 0;
+    }
+}
+static inline uint8_t codeplug_nxdn_aes_key_id(const codeplug_channel_t *channel)
+{
+    uint8_t key_id = (uint8_t)(channel->unused2 & 0x3F);
+    return codeplug_nxdn_aes_enabled(channel) && key_id ? key_id : 0;
+}
+static inline void codeplug_set_nxdn_aes_key_id(codeplug_channel_t *channel, uint8_t key_id)
+{
+    if (key_id == 0 || key_id > CODEPLUG_NXDN_SCRAMBLER_KEY_ID_MAX) key_id = 1;
+    channel->unused2 = (uint8_t)(CODEPLUG_NXDN_AES_TAG | key_id);
 }
 static inline void codeplug_set_nxdn_scrambler_enabled(codeplug_channel_t *channel, bool enabled)
 {
