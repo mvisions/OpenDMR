@@ -40,7 +40,7 @@ static uint32_t expected_length(const volatile uint8_t *request, uint32_t receiv
         }
         if ((request[1] == CPS_WRITE_DATA) || (request[1] == CPS_WRITE_EEPROM)) {
             if (received < 8) {
-                return ((request[0] == 'X') && (request[1] == CPS_WRITE_DATA)) ? 8 : 0;
+                return (request[0] == 'X') ? 8 : 0;
             }
             uint32_t length = 8 + ((request[6] << 8) | request[7]);
 
@@ -65,36 +65,13 @@ static uint32_t expected_length(const volatile uint8_t *request, uint32_t receiv
             return 2;
         }
         switch (request[1]) {
-            case 'k': return 5;
-            case 'q': return 2;
-            case 'a': return 6;
-            case 'd': return 5;
-            case 'p': return 2;
-            case 's': return (received < 7) ? 7 : (7 + request[6]);
-            case 'f': return 3;
-            case 'n': return 9;
+            case 't': return (received < 4) ? 4 : (4u + ((uint32_t)request[2] << 8) + request[3]);
             case 'J': return 15;
             case 'U': return 6;
             case 'S': return 4;
             case 'K': return 6;
-            case 'g': return 5;
-            case 'w': return 3;
             case 'Z': return 8;
-            case 'r': return 3;
             case 'Y': return 2;
-            case 'm': return 8;
-            case 'v': return 7;
-            case 'V': return 11;
-            case 'b': return 15;
-            case 'x': return 22;
-            case 'F': return 4;
-            case 'W':
-            case 'P': {
-                if (received < 8) {
-                    return 8;
-                }
-                return 8 + ((request[6] << 8) | request[7]);
-            }
             default: break;
         }
     }
