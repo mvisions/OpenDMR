@@ -16,8 +16,10 @@ line. It is intended for review and testing before a final release.
 
 ## Pre-release status
 
-- The firmware has not yet been compiled or tested on a radio.
-- The Windows C-SKY compiler, `make`, and the `p25-core` submodule are not present in the current work copy.
-- The OpenDMR CPS source and external language-pack repository are not present in the current work copy; priority CPS
-  editing and translations must be reviewed before calling this package complete.
+- The firmware binaries (opendmr.bin, opendmr_BFUV32.bin, opendmr.elf) were built in the work copy with the C-SKY
+  toolchain (csky-gnu-win64) and GNU Make 4.4.1; they have not been tested on a radio.
+- The p25-core sources are present in the work copy.
+- The OpenDMR CPS source is not in the work copy; only the built CPS (opendmr-cps.html, v0.14.4) is included.
+- The English language table (tools/text/languages/en.json) includes the new strings (TEXT_SCAN_PRIORITY,
+  TEXT_NO_TG_SELECTED); other language packs were not updated.
 - NXDN and M17 encryption remain receive-side features in this build; no encrypted transmission is claimed.
