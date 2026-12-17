@@ -19,7 +19,13 @@ line. It is intended for review and testing before a final release.
 - The firmware binaries (opendmr.bin, opendmr_BFUV32.bin, opendmr.elf) were built in the work copy with the C-SKY
   toolchain (csky-gnu-win64) and GNU Make 4.4.1; they have not been tested on a radio.
 - The p25-core sources are present in the work copy.
-- The OpenDMR CPS source is not in the work copy; only the built CPS (opendmr-cps.html, v0.14.4) is included.
+- The bundled CPS is **CPS 13.14**, published separately as the `v13.14-pre` pre-release of `mvisions/opendmr-cps`.
+  It includes the per-channel NXDN scrambler settings, the `NXDN AES-128` / `NXDN AES-256` channel modes and their
+  key table, P25 channel/scan controls, D-STAR, the `AM` / `USB` / `LSB` modes and the scan-priority flag (byte 50
+  bit 0x04, `#548`). Firmware-only changes (the P25 dual-watch display fields and the encryption status icon) need
+  no CPS control.
+- The CPS can program NXDN AES keys, but this firmware build only decodes the NXDN Type-1 scrambler; AES voice
+  decoding is not in these binaries. PTT stays in clear for every mode; no encrypted transmission is claimed. Use
+  test keys only.
 - The English language table (tools/text/languages/en.json) includes the new strings (TEXT_SCAN_PRIORITY,
   TEXT_NO_TG_SELECTED); other language packs were not updated.
-- NXDN and M17 encryption remain receive-side features in this build; no encrypted transmission is claimed.
