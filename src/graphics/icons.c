@@ -31,7 +31,8 @@
 #include "framebuffer.h"
 #include "hw.h"
 
-// Each icon is drawn as text: '#' is the colour, anything else is left as it is. All rows of an icon have the same length.
+// Each icon is drawn as text: '#' is the colour, '=' the theme's accent colour, anything else is left as it is. All rows
+// of an icon have the same length.
 typedef struct {
     uint8_t width;
     const char *rows[ICONS_SIZE];
@@ -206,22 +207,48 @@ static const iconArt_t ICONS[ICONS_COUNT] FLASH_CONST = {
       " #     #  #     #   ", " #      ##      #   ", " #      ##      #   ", "  #    #  #    #    ",
       "   ####    ####     ", "                    ", "                    ", "                    ",
       "                    ", "                    "}},
-    {// ICONS_LOCK: padlock
+    {// ICONS_LOCK: padlock, no keyhole; rows 2 - 15: centred on the status bar, as the time and the GPS pin
      20,
      {"                    ", "                    ", "       #####        ", "      ##   ##       ",
       "     ##     ##      ", "     ##     ##      ", "     ##     ##      ", "   #############    ",
-      "   #############    ", "   ######  #####    ", "   #####    ####    ", "   ######  #####    ",
-      "   ######  #####    ", "   #############    ", "   #############    ", "                    ",
-      "                    ", "                    "}}};
+      "   #############    ", "   #############    ", "   #############    ", "   #############    ",
+      "   #############    ", "   #############    ", "   #############    ", "   #############    ",
+      "                    ", "                    "}},
+    {// ICONS_MAIL: envelope
+     20,
+     {"                    ", "                    ", "                    ", " ################## ",
+      " ###            ### ", " # ##          ## # ", " #  ##        ##  # ", " #   ##      ##   # ",
+      " #    ##    ##    # ", " #     ######     # ", " #                # ", " #                # ",
+      " #                # ", " ################## ", "                    ", "                    ",
+      "                    ", "                    "}},
+    {// ICONS_SQUELCH: signal bars, the opening level across them ('=': the accent colour); square, so 14 wide
+     14,
+     {"              ", "              ", "              ", "          ##  ", "          ##  ", "          ##  ",
+      "       ## ##  ", "============= ", "       ## ##  ", "    ## ## ##  ", "    ## ## ##  ", "    ## ## ##  ",
+      " ## ## ## ##  ", " ## ## ## ##  ", " ## ## ## ##  ", "              ", "              ",
+      "              "}},
+    {// ICONS_APRS: map pin, filled (an APRS station heard)
+     20,
+     {"                    ", "     ########       ", "   ############     ", "  ##############    ",
+      "  #####    #####    ", " #####      #####   ", " #####      #####   ", " #####      #####   ",
+      "  #####    #####    ", "  ##############    ", "   ############     ", "    ##########      ",
+      "     ########       ", "      ######        ", "       ####         ", "        ##          ",
+      "                    ", "                    "}},
+};
 
 int32_t icons_draw(int32_t x, int32_t y, icons_id_t icon, theme_colour_t colour)
+{
+    return icons_draw_native(x, y, icon, theme_colour(colour));
+}
+
+int32_t icons_draw_native(int32_t x, int32_t y, icons_id_t icon, uint16_t c)
 {
     if (icon >= ICONS_COUNT) {
         return 0;
     }
 
     const iconArt_t *art = &ICONS[icon];
-    uint16_t c = theme_colour(colour);
+    uint16_t accent = theme_colour(THEME_COLOUR_ACCENT);
 
     for (int32_t row = 0; row < ICONS_SIZE; row++) {
         const char *p = art->rows[row];
@@ -229,37 +256,13 @@ int32_t icons_draw(int32_t x, int32_t y, icons_id_t icon, theme_colour_t colour)
         for (int32_t col = 0; (col < art->width) && p[col]; col++) {
             if (p[col] == '#') {
                 fb_set_pixel(x + col, y + row, c);
+            } else if (p[col] == '=') {
+                fb_set_pixel(x + col, y + row, accent);
             }
         }
     }
 
     return art->width;
-}
-
-void icons_draw_signal(int32_t x, int32_t y, int32_t level, theme_colour_t colour, bool on_fill)
-{
-    theme_colour_t unlit = (theme_contrast(THEME_COLOUR_TEXT_DIM, THEME_COLOUR_PANEL) >= 2.5f) ? THEME_COLOUR_TEXT_DIM
-                                                                                            : THEME_COLOUR_LINE;
-
-    for (int32_t bar = 0; bar < ICONS_SIGNAL_BARS; bar++) {
-        int32_t h = 4 + (bar * 2);
-        int32_t bx = x + (bar * 4);
-
-        if (bar < level) {
-            fb_fill(bx, y + 16 - h, bx + 3, y + 16, theme_colour(colour));
-        } else if (on_fill) {
-            uint16_t c = theme_colour(colour);
-
-            fb_fill(bx, y + 16 - h, bx + 1, y + 16, c);
-            fb_fill(bx + 2, y + 16 - h, bx + 3, y + 16, c);
-            fb_fill(bx + 1, y + 16 - h, bx + 2, y + 17 - h, c);
-            fb_fill(bx + 1, y + 15, bx + 2, y + 16, c);
-        } else {
-            // unlit: the whole bar, dim (the dim text colour; the line colour where that doesn't show on the band:
-            // Sunlight's dark grey on its dark blue)
-            fb_fill(bx, y + 16 - h, bx + 3, y + 16, theme_colour(unlit));
-        }
-    }
 }
 
 void icons_draw_battery(int32_t x, int32_t y, int32_t percent, theme_colour_t colour, theme_colour_t outline_colour)

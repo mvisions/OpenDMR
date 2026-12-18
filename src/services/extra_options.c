@@ -36,16 +36,16 @@
 #include <string.h>
 #include "flash.h"
 #include "extra_options.h"
+#include "dmr_sms.h"
 
 #define ADDRESS 0x6140
 #define MAGIC   0x3154504F // "OPT1"
+// Where the APRS "Send via" was until 0.10.3: bits 1..2, the 2nd one shared with EXTRA_OPTION_HIDE_RECENT_CALLERS
+#define OLD_APRS_VIA_MASK (3UL << 1)
+#define SAT_ELEVATION_DEFAULT 20 // degrees: a pass lower than this is hard to work
 
-typedef struct {
-    uint32_t magic;
-    uint32_t bits;
-    uint8_t theme;           // 0xFF: none chosen (a block written before it)
-    uint8_t aprs_gateway[3]; // 24 bit DMR ID, big endian; 0 / 0xFFFFFF: use the default
-} block_t;
+typedef extra_options_block_t block_t;
+_Static_assert(sizeof(block_t) == 16, "aprs_via is the padding byte of before: the block keeps its size");
 
 static block_t block;
 
@@ -64,6 +64,14 @@ void extra_options_load(void)
         block.aprs_gateway[0] = (uint8_t)(APRS_DMR_GATEWAY_DEFAULT >> 16);
         block.aprs_gateway[1] = (uint8_t)(APRS_DMR_GATEWAY_DEFAULT >> 8);
         block.aprs_gateway[2] = (uint8_t)APRS_DMR_GATEWAY_DEFAULT;
+        block.aprs_via = APRS_VIA_AFSK;
+    } else if (block.aprs_via > APRS_VIA_ALL) {
+        // A block before aprs_via: the value as read until 0.10.3, from bits 1..2. The bits stay as they are, so the
+        // recent callers (bit 2) are shown or hidden as before; from now on the two are apart.
+        uint8_t via = (uint8_t)((block.bits & OLD_APRS_VIA_MASK) >> 1);
+
+        block.aprs_via = (via <= APRS_VIA_BOTH) ? via : APRS_VIA_AFSK;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
 }
 
@@ -82,23 +90,85 @@ void extra_option_set(uint32_t bit, bool on)
     }
 }
 
+int extra_options_scan_threshold(void)
+{
+    return -(int)((block.bits & EXTRA_OPTIONS_SCAN_THRESHOLD_MASK) >> EXTRA_OPTIONS_SCAN_THRESHOLD_SHIFT);
+}
+
+void extra_options_set_scan_threshold(int dbm)
+{
+    uint32_t value = ((dbm < 0) && (dbm > -256)) ? (uint32_t)(-dbm) : 0;
+    uint32_t bits = (block.bits & ~EXTRA_OPTIONS_SCAN_THRESHOLD_MASK) | (value << EXTRA_OPTIONS_SCAN_THRESHOLD_SHIFT);
+
+    if (bits != block.bits) {
+        block.bits = bits;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
+}
+
+uint8_t extra_options_sat_elevation(void)
+{
+    uint8_t stored = block.sat_elevation; // degrees + 1
+
+    return ((stored == 0) || (stored > EXTRA_OPTIONS_SAT_ELEVATION_MAX + 1)) ? SAT_ELEVATION_DEFAULT
+                                                                             : (uint8_t)(stored - 1);
+}
+
+void extra_options_set_sat_elevation(uint8_t degrees)
+{
+    if ((degrees <= EXTRA_OPTIONS_SAT_ELEVATION_MAX) && ((degrees + 1) != block.sat_elevation)) {
+        block.sat_elevation = (uint8_t)(degrees + 1);
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
+}
+
+static const uint16_t P25_HANG_MS[EXTRA_OPTIONS_P25_HANGS] = {400, 1000, 2000, 3000, 5000, 10000};
+
+uint8_t extra_options_p25_hang(void)
+{
+    uint8_t stored = block.p25_hang; // step + 1
+
+    return ((stored == 0) || (stored > EXTRA_OPTIONS_P25_HANGS)) ? 0 : (uint8_t)(stored - 1);
+}
+
+void extra_options_set_p25_hang(uint8_t step)
+{
+    if ((step < EXTRA_OPTIONS_P25_HANGS) && ((step + 1) != block.p25_hang)) {
+        block.p25_hang = (uint8_t)(step + 1);
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
+}
+
+uint32_t extra_options_p25_hang_ms(void)
+{
+    return P25_HANG_MS[extra_options_p25_hang()];
+}
+
+void extra_options_get_block(extra_options_block_t *copy)
+{
+    *copy = block;
+}
+
+void extra_options_set_block(const extra_options_block_t *copy)
+{
+    if (memcmp(copy, &block, sizeof(block)) != 0) {
+        block = *copy;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
+}
+
 uint8_t extra_options_aprs_via(void)
 {
-    uint8_t via = (uint8_t)((block.bits & APRS_VIA_MASK) >> 1);
-
-    return (via <= APRS_VIA_BOTH) ? via : APRS_VIA_AFSK;
+    return (block.aprs_via <= APRS_VIA_ALL) ? block.aprs_via : APRS_VIA_AFSK;
 }
 
 void extra_options_set_aprs_via(uint8_t via)
 {
-    uint32_t bits;
-
-    if (via > APRS_VIA_BOTH) {
+    if (via > APRS_VIA_ALL) {
         via = APRS_VIA_AFSK;
     }
-    bits = (block.bits & ~APRS_VIA_MASK) | ((uint32_t)via << 1);
-    if (bits != block.bits) {
-        block.bits = bits;
+    if (via != block.aprs_via) {
+        block.aprs_via = via;
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
 }
@@ -112,6 +182,19 @@ void extra_options_set_theme(uint8_t theme)
 {
     if (theme != block.theme) {
         block.theme = theme;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
+}
+
+uint8_t extra_options_sms_format(void)
+{
+    return (block.sms_format < DMR_SMS_FORMATS) ? block.sms_format : DMR_SMS_MOTOROLA;
+}
+
+void extra_options_set_sms_format(uint8_t format)
+{
+    if ((format < DMR_SMS_FORMATS) && (format != block.sms_format)) {
+        block.sms_format = format;
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
 }

@@ -35,6 +35,7 @@
 #include "dmr.h"
 #include "systime.h"
 #include "p25_phy.h"
+#include "trx.h"
 
 #define QSODATA_TIMER_TIMEOUT            2400
 #define QSODATA_RX_BEEP_TIMER_TIMEOUT   (QSODATA_TIMER_TIMEOUT - 1000)
@@ -96,12 +97,12 @@ volatile uint8_t DMR_frame_buffer[DMR_FRAME_BUFFER_SIZE];
 // DMR Tx trace (repeater wake-up, and any transmission), read with tools/debug (dm32dbg.py mr dmrWakeTrace 772): while waking a repeater, each
 // timeslot interrupt (kind 2), received frame (kind 1), Tx interrupt (kind 3), RF receive start (kind 4), PA at full drive
 // (kind 5) and PA off (kind 6, hrc7000TraceRf()): time in us, kind | slotState << 8 | timeCode << 16 | rxTSToggled << 24,
-// RX_TYPE_INFO. 64 entries (1 without DEBUG, Makefile), dmrWakeTraceIndex counts them all.
+// RX_TYPE_INFO. 64 entries (1 without DEBUG=dmr, Makefile), dmrWakeTraceIndex counts them all.
 volatile uint32_t dmrWakeTraceIndex = 0;
-#ifdef OPENDMR_DEBUG
+#ifdef OPENDMR_DEBUG_DMR
 #define WAKE_TRACE 64
 #else
-#define WAKE_TRACE 1 // the last entry only (Makefile DEBUG)
+#define WAKE_TRACE 1 // the last entry only (Makefile DEBUG=dmr)
 #endif
 volatile uint32_t dmrWakeTrace[WAKE_TRACE][3];
 // Repeater mode (Rx != Tx frequency), as the stock firmware DM32.01.L01.048 (disassembly; addresses of that firmware):
@@ -114,7 +115,7 @@ static int wakeSilentSlots = 0;
 void HRC7000SetRepeaterMode(bool rmo)
 {
 	repeaterMode = rmo;
-	*RF_MODE = (rmo ? 0x03269060 : 0x03269860);
+	*RF_MODE = (rmo ? 0x03269060 : 0x03269860) & (trx_rx_inverted() ? ~0u : ~0x8000u); // bit 15: trx.h
 	*RF_CONTROL = (rmo ? 0x00041F1A : 0x00041F0A); // direct: the Tx lead of repeater mode (modem.c RF_CONTROL_DIRECT)
 }
 
@@ -2733,6 +2734,10 @@ static void hrc7000TaskFunction(void *data)
 			{
 				hrc7000Tick();
 				dmr_after_tick(); // the call to the last heard list and the UI (applicationMain.c)
+			}
+			else
+			{
+				dmr_soft_tick(); // the software receiver's calls beep as the engine's (dmr.c)
 			}
 
 //			timer_hrc6000task = 1; // Reset ISR activity marker

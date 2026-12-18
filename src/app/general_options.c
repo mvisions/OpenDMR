@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include "util.h"
 #include "settings.h"
+#include "extra_options.h"
 #include "codeplug.h"
 #include "text.h"
 #include "options.h"
@@ -128,6 +129,24 @@ static const ui_custom_t autolock = {
     .change = autolock_change,
 };
 
+// The auto lock takes the PTT too (on, as the main firmware) or the keypad only (#442; extra_options.h)
+static void autolock_ptt_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_AUTOLOCK_PTT_FREE) ? TEXT_OFF : TEXT_ON));
+}
+
+static void autolock_ptt_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_option_set(EXTRA_OPTION_AUTOLOCK_PTT_FREE, direction < 0);
+}
+
+static const ui_custom_t autolock_ptt = {
+    .format = autolock_ptt_format,
+    .change = autolock_ptt_change,
+    .is_bool = true,
+};
+
 /* Hotspot: off, MMDVM, BlueDV (only through the cable, later) */
 
 static void hotspot_format(char *buffer, size_t size)
@@ -217,7 +236,7 @@ static void apo_with_rf_format(char *buffer, size_t size)
     if (settings.apo == 0) {
         snprintf(buffer, size, "%s", text(TEXT_N_A));
     } else {
-        snprintf(buffer, size, "%s", text((settings.bitfield_options & SETTINGS_BIT_APO_WITH_RF) ? TEXT_YES : TEXT_NO));
+        snprintf(buffer, size, "%s", text((settings.bitfield_options & SETTINGS_BIT_APO_WITH_RF) ? TEXT_ON : TEXT_OFF));
     }
 }
 
@@ -233,6 +252,7 @@ static void apo_with_rf_change(int direction, uint8_t modifiers)
 static const ui_custom_t apo_with_rf = {
     .format = apo_with_rf_format,
     .change = apo_with_rf_change,
+    .is_bool = true,
 };
 
 /* Satellite: manual / auto */
@@ -253,6 +273,23 @@ static void satellite_change(int direction, uint8_t modifiers)
 static const ui_custom_t satellite = {
     .format = satellite_format,
     .change = satellite_change,
+};
+
+static void sat_elevation_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%u°", (unsigned)extra_options_sat_elevation());
+}
+
+static void sat_elevation_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_options_set_sat_elevation(
+        (uint8_t)CLAMP(extra_options_sat_elevation() + direction, 0, EXTRA_OPTIONS_SAT_ELEVATION_MAX));
+}
+
+static const ui_custom_t sat_elevation = {
+    .format = sat_elevation_format,
+    .change = sat_elevation_change,
 };
 
 /* GPS: none (not detected, can't be changed), off, on, NMEA (sentences out of the cable) */
@@ -346,6 +383,7 @@ static void menu_places_change(int direction, uint8_t modifiers)
 static const ui_custom_t menu_places = {
     .format = menu_places_format,
     .change = menu_places_change,
+    .is_bool = true,
 };
 
 /* The power-on PIN, the lock PIN (security.h): turning one on without a PIN asks for one first */
@@ -378,6 +416,7 @@ static void boot_pin_change(int direction, uint8_t modifiers)
 static const ui_custom_t boot_pin = {
     .format = boot_pin_format,
     .change = boot_pin_change,
+    .is_bool = true,
 };
 
 static void lock_pin_format(char *buffer, size_t size)
@@ -394,6 +433,7 @@ static void lock_pin_change(int direction, uint8_t modifiers)
 static const ui_custom_t lock_pin = {
     .format = lock_pin_format,
     .change = lock_pin_change,
+    .is_bool = true,
 };
 
 static void change_pin_format(char *buffer, size_t size)
@@ -415,6 +455,7 @@ static const ui_item_t general_options_items[] = {
     {TEXT_KEY_LONG, ICONS_COUNT, UI_ITEM_CUSTOM, &key_long, NULL},
     {TEXT_KEY_REPEAT, ICONS_COUNT, UI_ITEM_CUSTOM, &key_repeat, NULL},
     {TEXT_AUTO_LOCK, ICONS_COUNT, UI_ITEM_CUSTOM, &autolock, NULL},
+    {TEXT_AUTO_LOCK_PTT, ICONS_COUNT, UI_ITEM_CUSTOM, &autolock_ptt, NULL},
     {TEXT_LOCK_PIN, ICONS_COUNT, UI_ITEM_CUSTOM, &lock_pin, NULL},
     {TEXT_BOOT_PIN, ICONS_COUNT, UI_ITEM_CUSTOM, &boot_pin, NULL},
     {TEXT_CHANGE_PIN, ICONS_COUNT, UI_ITEM_CUSTOM, &change_pin, NULL},
@@ -425,6 +466,7 @@ static const ui_item_t general_options_items[] = {
     {TEXT_AUTO_POWER_OFF, ICONS_COUNT, UI_ITEM_CUSTOM, &apo, NULL},
     {TEXT_APO_WITH_RF, ICONS_COUNT, UI_ITEM_CUSTOM, &apo_with_rf, NULL},
     {TEXT_SATELLITE_SHORT, ICONS_COUNT, UI_ITEM_CUSTOM, &satellite, NULL},
+    {TEXT_SAT_FILTER_ELEVATION, ICONS_COUNT, UI_ITEM_CUSTOM, &sat_elevation, NULL},
     {TEXT_GPS, ICONS_COUNT, UI_ITEM_CUSTOM, &gps, NULL},
     {TEXT_MENU_PLACES, ICONS_COUNT, UI_ITEM_CUSTOM, &menu_places, NULL},
     {TEXT_USER_DMR_ID, ICONS_COUNT, UI_ITEM_CUSTOM, &own_id, NULL},

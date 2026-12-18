@@ -42,6 +42,9 @@
 #include "codeplug.h"
 #include "vfo_screen.h"
 #include "channel_screen.h"
+#include "sms_screen.h"
+#include "extra_options.h"
+#include "ssb_tx.h"
 
 #define BAND_LIMITS_MODES     3 // off, on (the legacy bands), from the CPS
 #define CAPTURE_TIMEOUT_MIN   2 // s
@@ -98,7 +101,7 @@ static const ui_number_t capture_timeout = {
     .unit = "s",
 };
 
-static const ui_number_t scan_delay = {
+const ui_number_t options_scan_delay = {
     .value = &settings.scan_delay,
     .min = SCAN_DELAY_MIN,
     .max = SCAN_DELAY_MAX,
@@ -126,7 +129,7 @@ static const ui_custom_t scan_dwell = {
 
 static const text_id_t scan_modes[SCAN_MODES] = {TEXT_HOLD, TEXT_PAUSE, TEXT_STOP};
 
-static const ui_choice_t scan_mode = {
+const ui_choice_t options_scan_mode = {
     .value = &settings.scan_mode_pause,
     .options = scan_modes,
     .count = SCAN_MODES,
@@ -242,7 +245,7 @@ static const ui_custom_t user_power = {
 
 static void default_power_format(char *buffer, size_t size)
 {
-    snprintf(buffer, size, "%s", bottom_bar_power_label(settings.tx_power_level));
+    snprintf(buffer, size, "%s", bars_power_label(settings.tx_power_level));
 }
 
 static void default_power_change(int direction, uint8_t modifiers)
@@ -281,14 +284,14 @@ static void power_to_all_answered(bool yes)
 
 static void power_to_all_format(char *buffer, size_t size)
 {
-    snprintf(buffer, size, "%s", bottom_bar_power_label(settings.tx_power_level));
+    snprintf(buffer, size, "%s", bars_power_label(settings.tx_power_level));
 }
 
 static void power_to_all_select(void)
 {
     power_question = (message_box_t){.title = text(TEXT_POWER_TO_ALL),
                                      .line1 = text(TEXT_POWER_TO_ALL_ASK),
-                                     .line2 = bottom_bar_power_label(settings.tx_power_level),
+                                     .line2 = bars_power_label(settings.tx_power_level),
                                      .buttons = MESSAGE_BOX_YES_NO,
                                      .answered = power_to_all_answered};
     ui_push(&message_box_screen, &power_question);
@@ -305,12 +308,55 @@ static const ui_bit_t dmr_crc = {
     .inverted = true,
 };
 
+/* SSB TX: USB / LSB channels transmit (ssb_tx.h); in RAM only, off again at the next start */
+
+static void ssb_tx_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(ssb_tx_enabled ? TEXT_ON : TEXT_OFF));
+}
+
+static void ssb_tx_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    ssb_tx_enabled = (direction > 0) ? 1 : 0;
+}
+
+static const ui_custom_t ssb_tx_item = {
+    .format = ssb_tx_format,
+    .change = ssb_tx_change,
+    .is_bool = true,
+};
+
+/* P25 trunking's voice channel hang (#498): after a followed call, on its voice channel this long (extra_options.h) */
+
+static void p25_hang_format(char *buffer, size_t size)
+{
+    uint32_t ms = extra_options_p25_hang_ms();
+
+    if ((ms % 1000) != 0) {
+        snprintf(buffer, size, "%lu.%lu s", (unsigned long)(ms / 1000), (unsigned long)((ms % 1000) / 100));
+    } else {
+        snprintf(buffer, size, "%lu s", (unsigned long)(ms / 1000));
+    }
+}
+
+static void p25_hang_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_options_set_p25_hang((uint8_t)CLAMP(extra_options_p25_hang() + direction, 0, EXTRA_OPTIONS_P25_HANGS - 1));
+}
+
+static const ui_custom_t p25_hang = {
+    .format = p25_hang_format,
+    .change = p25_hang_change,
+};
+
 static const ui_item_t radio_options_items[] = {
     {TEXT_BAND_LIMITS, ICONS_COUNT, UI_ITEM_CUSTOM, &band_limits, NULL},
     {TEXT_DMR_FILTER_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &capture_timeout, NULL},
-    {TEXT_SCAN_DELAY, ICONS_COUNT, UI_ITEM_NUMBER, &scan_delay, NULL},
+    {TEXT_SCAN_DELAY, ICONS_COUNT, UI_ITEM_NUMBER, &options_scan_delay, NULL},
     {TEXT_SCAN_DWELL_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &scan_dwell, NULL},
-    {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &scan_mode, NULL},
+    {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &options_scan_mode, NULL},
     {TEXT_SCAN_ON_BOOT, ICONS_COUNT, UI_ITEM_BIT, &scan_on_boot, NULL},
     {TEXT_BOOT_SCREEN, ICONS_COUNT, UI_ITEM_BIT, &boot_screen, NULL},
     {TEXT_SQUELCH_VHF, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_vhf, NULL},
@@ -322,6 +368,9 @@ static const ui_item_t radio_options_items[] = {
     {TEXT_POWER_TO_ALL, ICONS_COUNT, UI_ITEM_CUSTOM, &power_to_all, NULL},
     {TEXT_USER_POWER, ICONS_COUNT, UI_ITEM_CUSTOM, &user_power, NULL},
     {TEXT_DMR_CRC, ICONS_COUNT, UI_ITEM_BIT, &dmr_crc, NULL},
+    {TEXT_SMS_FORMAT, ICONS_COUNT, UI_ITEM_CUSTOM, &sms_format_item, NULL},
+    {TEXT_P25_HANG, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_hang, NULL},
+    {TEXT_SSB_TX, ICONS_COUNT, UI_ITEM_CUSTOM, &ssb_tx_item, NULL},
 };
 
 const ui_list_t radio_options = {

@@ -33,13 +33,14 @@
  * the tail and MDC1200, the four backends the state machine starts and stops, the transmit checks.
  */
 
+#include <string.h>
 #include "FreeRTOS.h"
 #include "task.h"
 #include "hw.h"
 #include "hal.h"
 #include "util.h"
 #include "leds.h"
-#include "fd6818.h"
+#include "trx.h"
 #include "modem.h"
 #include "settings.h"
 #include "factory_cal.h"
@@ -52,6 +53,13 @@
 #include "p25_radio.h"
 #include "nxdn_radio.h"
 #include "m17_radio.h"
+#include "ysf_radio.h"
+#include "dstar_radio.h"
+#include "ssb_tx.h"
+#include "ssb_radio.h"
+#include "dmr_compat.h"
+#include "extra_options.h"
+#include "aprs.h"
 #include "radio_internal.h"
 
 #define BEEP_DMR_TX_STOP  0x02 // settings.beep_options
@@ -118,17 +126,19 @@ void transmit_on(void)
     bool wide = is_wide();
     uint32_t tx = rs.channel.tx_freq;
 
+    aprs_rx_stop(); // its recording holds the modem's work mode, which the FM transmission changes
     squelch_close();
     rx_beep_cancel();
     leds_red(true);
-    fd6818_set_tx_tone(rs.channel.tx_tone);
-    fd6818_set_frequency(tx, wide);
+    trx_set_tx_tone(rs.channel.tx_tone);
+    trx_set_frequency(tx, wide);
     lna(false, 0);
-    fd6818_transmit_prepare();
-    fd6818_set_mic_gain(settings.mic_gain_fm); // the FM mic goes to the FD6818 (the codec gain is the DMR one)
+    trx_transmit_prepare();
+    trx_fm_tx_cal(factory_cal_fm_deviation(tx));
+    trx_set_mic_gain(settings.mic_gain_fm); // the FM mic goes to the FD6818 (the codec gain is the DMR one)
     modem_fm_transmit(wide, settings.mic_gain_fm);
     gpio_output(PIN_MIC_MUT, true); // the mic to the FD6818 (low: to the modem, DMR)
-    fd6818_transmit(wide);
+    trx_transmit(wide);
     gpio_output((tx >= UHF_FROM) ? PIN_PA_UHF : PIN_PA_VHF, true);
     modem_pa_drive(pa_drive(tx));
     rs.is_transmitting = true;
@@ -137,13 +147,47 @@ void transmit_on(void)
 
 void transmit_off(void)
 {
+    radio_ssb_test(NULL);
     modem_pa_drive(0);
     gpio_output(PIN_PA_VHF, false);
     gpio_output(PIN_PA_UHF, false);
     leds_red(false);
     rs.is_transmitting = false;
     receive_on();
+    aprs_rx_update();
     post_signal();
+}
+
+/* SSB test (cable "ssb tone", ssb_tx.h): an FM transmission goes on as SSB. The FD6818 modulated by the baseband
+   (0x50 as for DMR, the mic switched to the baseband), no CTCSS, the baseband's FM path from its TX RAM; NULL: back
+   to FM as it was (transmit_off() does it too). From the cable task: a test, the radio task idles while FM is sent */
+
+bool radio_ssb_test(const struct ssb_tx_test *test)
+{
+    if (!test) {
+        if (!ssb_tx_running()) {
+            return true;
+        }
+        ssb_tx_stop();
+        modem_fm_ram_transmit(false);
+        trx_tx_baseband(false);
+        gpio_output(PIN_MIC_MUT, true);
+        trx_set_tx_tone(rs.channel.tx_tone);
+        if (rs.is_transmitting) {
+            modem_pa_drive(pa_drive(rs.channel.tx_freq));
+        }
+        return true;
+    }
+    if (!rs.is_transmitting || ssb_tx_running() || !trx_locked()) {
+        return false;
+    }
+    ssb_tx_test_t run = *test;
+    run.pa_pin = (rs.channel.tx_freq >= UHF_FROM) ? PIN_PA_UHF : PIN_PA_VHF;
+    trx_set_tx_tone(CODEPLUG_CSS_NONE);
+    trx_tx_baseband(true);
+    gpio_output(PIN_MIC_MUT, false);
+    modem_fm_ram_transmit(true);
+    return ssb_tx_start(&run);
 }
 
 /* The FM transmit tones (sound.h): on the air while transmitting, the radio task waits for them; on our speaker by the
@@ -157,10 +201,10 @@ static void air_tone(uint8_t pattern)
         return;
     }
     for (int i = 0; melody[i] >= 0; i += 2) {
-        fd6818_tx_tone((uint16_t)melody[i], 0, (uint8_t)(sound_tx_tones.air_level * TX_TONE_GAIN_STEP));
+        trx_tx_tone((uint16_t)melody[i], 0, (uint8_t)(sound_tx_tones.air_level * TX_TONE_GAIN_STEP));
         vTaskDelay(pdMS_TO_TICKS(melody[i + 1]));
     }
-    fd6818_tx_tone_end();
+    trx_tx_tone_end();
 }
 
 // What the UI asks (radio_tx_signal()), and what is sent
@@ -176,9 +220,10 @@ void tx_signal_update(void)
         return;
     }
     if ((hz1 == 0) && (hz2 == 0)) {
-        fd6818_tx_tone_end();
+        trx_tx_tone_end();
     } else {
-        fd6818_tx_tone((hz1 == RADIO_TX_SILENT) ? 0 : hz1, hz2, (uint8_t)(sound_tx_tones.air_level * TX_TONE_GAIN_STEP));
+        trx_tx_tone((hz1 == RADIO_TX_SILENT) ? 0 : hz1, hz2,
+                        (uint8_t)(sound_tx_tones.air_level * TX_TONE_GAIN_STEP));
     }
     signal_sent[0] = hz1;
     signal_sent[1] = hz2;
@@ -191,9 +236,9 @@ static void tail(void)
         (rs.channel.tx_tone == CODEPLUG_CSS_NONE)) {
         return;
     }
-    fd6818_tx_tail(((rs.channel.tx_tone & TONES_DCS) != 0), (sound_tx_tones.tail == SOUND_TAIL_PHASE));
+    trx_tx_tail(((rs.channel.tx_tone & TONES_DCS) != 0), (sound_tx_tones.tail == SOUND_TAIL_PHASE));
     vTaskDelay(pdMS_TO_TICKS(TAIL_MS));
-    fd6818_tx_tail_end();
+    trx_tx_tail_end();
 }
 
 // MDC1200 PTT ID: the unit ID the last 4 decimal digits of the DMR ID, as MDC IDs are shown (1234 is 0x1234)
@@ -212,7 +257,7 @@ static void mdc1200(bool start)
         id /= 10;
     }
     mdc1200_encode(packet, MDC1200_OP_PTT_ID, (start ? MDC1200_ARG_PRE : MDC1200_ARG_POST), unit);
-    fd6818_tx_fsk(packet, sizeof(packet), is_wide());
+    trx_tx_fsk(packet, sizeof(packet), is_wide());
 }
 
 static void local_tone(uint8_t pattern)
@@ -299,7 +344,7 @@ static void tx_dmr_finished(void)
     post_signal();
 }
 
-// P25 (p25_radio.c), NXDN (nxdn_radio.c) and M17 (m17_radio.c): transmitting until the last data unit / frame is sent
+// P25 (p25_radio.c), NXDN (nxdn_radio.c), M17 (m17_radio.c) and YSF (ysf_radio.c): transmitting until the last data unit / frame is sent
 static void tx_p25_start(void)
 {
     rs.is_transmitting = true;
@@ -336,6 +381,32 @@ static void tx_m17_stop(void)
     m17_radio_transmit(false);
 }
 
+static void tx_ysf_start(void)
+{
+    // As the beacon: the option on, the beaconing on, and the channel opts in with an APRS configuration
+    ysf_radio_set_gps(extra_option(EXTRA_OPTION_YSF_GPS) && aprs_is_active() && aprs_channel_has_config());
+    rs.is_transmitting = true;
+    ysf_radio_transmit(true);
+    post_signal();
+}
+
+static void tx_ysf_stop(void)
+{
+    ysf_radio_transmit(false);
+}
+
+static void tx_dstar_start(void)
+{
+    rs.is_transmitting = true;
+    dstar_radio_transmit(true);
+    post_signal();
+}
+
+static void tx_dstar_stop(void)
+{
+    dstar_radio_transmit(false);
+}
+
 static void tx_digital_finished(void)
 {
     rs.is_transmitting = false;
@@ -364,11 +435,67 @@ static void tx_data_finished(void)
     post_signal();
 }
 
+// SSB (a test, ssb_tx.c): FM's transmit set up (the FD6818 demodulator as FM meanwhile), then the baseband's FM
+// path and the PA from the mic; back to the SSB demodulator after
+static void tx_ssb_start(void)
+{
+    ssb_tx_test_t test = {0};
+
+    if (rs.ssbs_running) { // received through the CPU: that receiver and the DMR engine off, the FD6818's FM settings
+        ssb_radio_stop();
+        rs.ssbs_running = false;
+        if (rs.dmr_running) {
+            dmr_leave();
+            rs.dmr_running = false;
+        }
+        trx_set_fm(factory_cal_analog_rx_volume());
+    }
+    trx_set_demod(TRX_DEMOD_FM);
+    transmit_on();
+    modem_mic_gain(settings.mic_gain_dmr); // the codec's mic as DMR has it (FM's 26 dB clipped it)
+    test.lsb = (rs.channel.mode == CODEPLUG_MODE_LSB);
+    test.peak = ssb_tx_mic_peak;
+    test.mic = true;
+    sound_mic_start(); // first: it empties the buffers (shared with the playback: old audio in them)
+    if (!radio_ssb_test(&test)) {
+        soundStopMicCapture();
+    }
+}
+
+static void tx_ssb_stop(void)
+{
+    static codeplug_channel_t channel; // not on the radio task's stack
+
+    soundStopMicCapture();
+    transmit_off();
+    trx_set_demod(TRX_DEMOD_SSB);
+    if (ssb_radio_wanted(rs.channel.mode)) { // the channel set up again: the receiver through the CPU back
+        memcpy(&channel, &rs.channel, sizeof(channel));
+        tune_channel(&channel, true);
+    }
+}
+
 static const tx_backend_t TX_FM = {is_fm, tx_fm_start, tx_fm_stop, never, nothing};
+// SSB transmits only while the menu's SSB TX is on (ssb_tx_enabled, RAM only); off: refused as AM is
+static bool ssb_can_start(void)
+{
+    return ssb_tx_enabled != 0;
+}
+
+static const tx_backend_t TX_SSB = {ssb_can_start, tx_ssb_start, tx_ssb_stop, never, nothing};
 static const tx_backend_t TX_DMR = {always, tx_dmr_start, tx_dmr_stop, dmr_is_transmitting, tx_dmr_finished};
 static const tx_backend_t TX_P25 = {always, tx_p25_start, tx_p25_stop, p25_radio_transmitting, tx_digital_finished};
 static const tx_backend_t TX_NXDN = {always, tx_nxdn_start, tx_nxdn_stop, nxdn_radio_transmitting, tx_digital_finished};
 static const tx_backend_t TX_M17 = {always, tx_m17_start, tx_m17_stop, m17_radio_transmitting, tx_digital_finished};
+static bool ysf_voice_available(void)
+{
+    return !hotspot_active();
+}
+
+static const tx_backend_t TX_YSF = {ysf_voice_available, tx_ysf_start, tx_ysf_stop, ysf_radio_transmitting,
+                                    tx_digital_finished};
+static const tx_backend_t TX_DSTAR = {always, tx_dstar_start, tx_dstar_stop, dstar_radio_transmitting,
+                                      tx_digital_finished};
 // The APRS beacon: the FM carrier, the frame sent in it (radio_aprs.c: on the channel or its own frequency)
 static const tx_backend_t TX_BEACON = {aprs_can_start, transmit_on, nothing, never, transmit_off};
 static const tx_backend_t TX_DATA = {data_can_start, tx_data_start, nothing, never, tx_data_finished};
@@ -394,7 +521,11 @@ const tx_backend_t *tx_backend_of(const codeplug_channel_t *c, bool valid)
         case CODEPLUG_MODE_P25: return &TX_P25;
         case CODEPLUG_MODE_NXDN: return &TX_NXDN;
         case CODEPLUG_MODE_M17: return &TX_M17;
-        default: return &TX_FM; // FM; AM and SSB too, its can_start() refuses them
+        case CODEPLUG_MODE_YSF: return &TX_YSF;
+        case CODEPLUG_MODE_DSTAR: return &TX_DSTAR;
+        case CODEPLUG_MODE_USB:
+        case CODEPLUG_MODE_LSB: return &TX_SSB;
+        default: return &TX_FM; // FM; AM too, its can_start() refuses it
     }
 }
 
@@ -420,15 +551,18 @@ static bool in_band_limits(uint32_t frequency)
 // A frequency the radio may transmit on (the hardware's bands and the band limits of the settings)
 bool tx_frequency_ok(uint32_t frequency)
 {
-    return codeplug_frequency_can_transmit(frequency) && in_band_limits(frequency);
+    return trx_locked() && codeplug_frequency_can_transmit(frequency) && in_band_limits(frequency);
 }
 
 radio_tx_check_t tx_check(const codeplug_channel_t *c, bool valid)
 {
+    if (!trx_locked()) {
+        return RADIO_TX_RF_NO_LOCK;
+    }
     if (!valid) {
         return RADIO_TX_NO_CHANNEL;
     }
-    if (c->flag4 & FLAG4_RX_ONLY) {
+    if (codeplug_channel_rx_only(c)) {
         return RADIO_TX_RX_ONLY;
     }
     if (!codeplug_mode_can_transmit(c->mode)) {
@@ -436,6 +570,14 @@ radio_tx_check_t tx_check(const codeplug_channel_t *c, bool valid)
     }
     if (!codeplug_frequency_can_transmit(c->tx_freq) || !in_band_limits(c->tx_freq)) {
         return RADIO_TX_OUT_OF_BAND;
+    }
+    if ((c->mode == CODEPLUG_MODE_M17) || (c->mode == CODEPLUG_MODE_YSF) || (c->mode == CODEPLUG_MODE_DSTAR)) {
+        char name[9];
+
+        codeplug_get_radio_name(name);
+        if (!codeplug_name_is_callsign(name)) {
+            return RADIO_TX_NO_CALLSIGN;
+        }
     }
     return RADIO_TX_OK;
 }

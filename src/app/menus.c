@@ -47,8 +47,10 @@
 #include "gps_screen.h"
 #include "satellite_screen.h"
 #include "calibration.h"
+#include "freq_cal_screen.h"
 #include "lock_screen.h"
 #include "last_heard_screen.h"
+#include "sms_screen.h"
 #include "key_settings.h"
 #include "menus.h"
 #include "lockouts.h"
@@ -172,6 +174,7 @@ static void auto_timezone_change(int direction, uint8_t modifiers)
 static const ui_custom_t auto_timezone = {
     .format = auto_timezone_format,
     .change = auto_timezone_change,
+    .is_bool = true,
 };
 
 static void time_shown_format(char *buffer, size_t size)
@@ -229,6 +232,43 @@ static void caller_place_change(int direction, uint8_t modifiers)
 static const ui_custom_t caller_place = {
     .format = caller_place_format,
     .change = caller_place_change,
+    .is_bool = true,
+};
+
+// The green LED's flash while nothing is heard (extra_options.h, #415)
+static void standby_led_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_STANDBY_LED) ? TEXT_ON : TEXT_OFF));
+}
+
+static void standby_led_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_option_set(EXTRA_OPTION_STANDBY_LED, direction > 0);
+}
+
+static const ui_custom_t standby_led = {
+    .format = standby_led_format,
+    .change = standby_led_change,
+    .is_bool = true,
+};
+
+// P25 callers looked up in the DMR IDs and contacts, or shown by their ID (extra_options.h, #126)
+static void p25_lookup_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_NO_P25_ID_LOOKUP) ? TEXT_OFF : TEXT_ON));
+}
+
+static void p25_lookup_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_option_set(EXTRA_OPTION_NO_P25_ID_LOOKUP, direction < 0);
+}
+
+static const ui_custom_t p25_lookup = {
+    .format = p25_lookup_format,
+    .change = p25_lookup_change,
+    .is_bool = true,
 };
 
 static void recent_callers_format(char *buffer, size_t size)
@@ -245,6 +285,62 @@ static void recent_callers_change(int direction, uint8_t modifiers)
 static const ui_custom_t recent_callers = {
     .format = recent_callers_format,
     .change = recent_callers_change,
+    .is_bool = true,
+};
+
+// Channels with only their name (and zone, talk group...), without the RX / TX frequencies: Off, in Dual Watch only
+// (the single channel screen has room for them, #252), or All (the channel screen too). The VFO keeps its own
+// frequency: there is nothing to tune without it.
+enum { HIDE_FREQUENCY_OFF, HIDE_FREQUENCY_DUAL_WATCH, HIDE_FREQUENCY_ALL };
+
+static int hide_frequency_get(void)
+{
+    return extra_option(EXTRA_OPTION_HIDE_FREQUENCY)      ? HIDE_FREQUENCY_ALL
+           : extra_option(EXTRA_OPTION_HIDE_FREQUENCY_DW) ? HIDE_FREQUENCY_DUAL_WATCH
+                                                          : HIDE_FREQUENCY_OFF;
+}
+
+static void hide_frequency_format(char *buffer, size_t size)
+{
+    static const text_id_t names[] = {TEXT_OFF, TEXT_DUAL_WATCH, TEXT_ALL};
+
+    snprintf(buffer, size, "%s", text(names[hide_frequency_get()]));
+}
+
+static void hide_frequency_change(int direction, uint8_t modifiers)
+{
+    int value = CLAMP(hide_frequency_get() + direction, HIDE_FREQUENCY_OFF, HIDE_FREQUENCY_ALL);
+    extra_options_block_t block;
+
+    (void)modifiers;
+    extra_options_get_block(&block); // both bits, one flash write
+    block.bits &= ~(EXTRA_OPTION_HIDE_FREQUENCY | EXTRA_OPTION_HIDE_FREQUENCY_DW);
+    block.bits |= (value == HIDE_FREQUENCY_ALL)          ? EXTRA_OPTION_HIDE_FREQUENCY
+                  : (value == HIDE_FREQUENCY_DUAL_WATCH) ? EXTRA_OPTION_HIDE_FREQUENCY_DW
+                                                         : 0;
+    extra_options_set_block(&block);
+}
+
+static const ui_custom_t hide_frequency = {
+    .format = hide_frequency_format,
+    .change = hide_frequency_change,
+};
+
+// The display style (extra_options.h, #368): Colour, or Classic (the controls as up to 0.11: today the S meter)
+static void style_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_STYLE_CLASSIC) ? TEXT_STYLE_CLASSIC : TEXT_STYLE_COLOUR));
+}
+
+static void style_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_option_set(EXTRA_OPTION_STYLE_CLASSIC, direction > 0);
+}
+
+static const ui_custom_t style = {
+    .format = style_format,
+    .change = style_change,
 };
 
 static const ui_item_t display_options_items[] = {
@@ -255,11 +351,15 @@ static const ui_item_t display_options_items[] = {
     {TEXT_BACKLIGHT_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &backlight_timeout, NULL},
     {TEXT_AUTO_NIGHT, ICONS_COUNT, UI_ITEM_BIT, &auto_night, NULL},
     {TEXT_LEDS, ICONS_COUNT, UI_ITEM_BIT, &leds, NULL},
+    {TEXT_STANDBY_LED, ICONS_COUNT, UI_ITEM_CUSTOM, &standby_led, NULL},
     {TEXT_AUTO_TIMEZONE, ICONS_COUNT, UI_ITEM_CUSTOM, &auto_timezone, NULL},
     {TEXT_TIMEZONE, ICONS_COUNT, UI_ITEM_CUSTOM, &timezone, NULL},
     {TEXT_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &time_shown, NULL},
     {TEXT_CALLER_PLACE, ICONS_COUNT, UI_ITEM_CUSTOM, &caller_place, NULL},
+    {TEXT_P25_ID_LOOKUP, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_lookup, NULL},
     {TEXT_SHOW_RECENT_CALLERS, ICONS_COUNT, UI_ITEM_CUSTOM, &recent_callers, NULL},
+    {TEXT_HIDE_FREQUENCY, ICONS_COUNT, UI_ITEM_CUSTOM, &hide_frequency, NULL},
+    {TEXT_STYLE, ICONS_COUNT, UI_ITEM_CUSTOM, &style, NULL},
     {TEXT_THEME, ICONS_COUNT, UI_ITEM_CUSTOM, &theme_item, NULL},
 };
 
@@ -305,6 +405,7 @@ static const ui_item_t options_items[] = {
     {TEXT_KEY_SETTINGS, ICONS_KEYPAD, UI_ITEM_SCREEN, &key_settings_screen, (void *)1},
     {TEXT_LANGUAGE_MENU, ICONS_LANGUAGE, UI_ITEM_CUSTOM, &language, NULL}, // "Language" in every language
     {TEXT_CALIBRATION, ICONS_WRENCH, UI_ITEM_SCREEN, &calibration_screen, NULL},
+    {TEXT_FREQ_CAL, ICONS_WRENCH, UI_ITEM_SCREEN, &freq_cal_screen, (void *)1},
     {TEXT_APRS_OPTIONS, ICONS_LOCATION, UI_ITEM_LIST, &aprs_options, NULL},
 };
 
@@ -339,6 +440,7 @@ static const ui_item_t main_menu_items[] = {
     {TEXT_RSSI, ICONS_SIGNAL, UI_ITEM_SCREEN, &rssi_screen, NULL},
     {TEXT_FM_RADIO, ICONS_FM_RADIO, UI_ITEM_SCREEN, &fm_radio_screen, NULL},
     {TEXT_FIRMWARE_INFO, ICONS_INFO, UI_ITEM_SCREEN, &firmware_info_screen, NULL},
+    {TEXT_SMS, ICONS_MAIL, UI_ITEM_CUSTOM, &sms_menu_entry, NULL},
     {TEXT_OPTIONS, ICONS_SETTINGS, UI_ITEM_LIST, &options, NULL},
     {TEXT_LAST_HEARD, ICONS_HISTORY, UI_ITEM_SCREEN, &last_heard_screen, NULL},
     {TEXT_RADIO_INFO, ICONS_RADIO_INFO, UI_ITEM_SCREEN, &radio_info_screen, NULL},
@@ -355,7 +457,7 @@ const ui_list_t main_menu = {
 };
 
 // The quick keys store the menus with the main firmware's numbers (menuSystem.h MENU_SCREENS), as the CPS knows them
-// The channel details are in the menus of the channel and VFO screens (quick_menu.c), not the main menu
+// The channel details are on the channel grid of the channel and VFO screens (channel_actions.c), not the main menu
 static const ui_item_t channel_details_item = {TEXT_CHANNEL_DETAILS, ICONS_CHANNEL, UI_ITEM_SCREEN,
                                                &channel_details_screen, NULL};
 
@@ -363,11 +465,11 @@ static const struct {
     uint8_t menu;
     const ui_item_t *item;
 } quick_menus[] = {
-    {1, &main_menu_items[1]},  {2, &main_menu_items[0]},  {3, &main_menu_items[7]},  {4, &main_menu_items[2]},
-    {5, &main_menu_items[6]},  {6, &main_menu_items[5]},  {7, &options_items[0]},    {8, &options_items[1]},
-    {9, &options_items[2]},    {10, &options_items[3]},   {11, &main_menu_items[8]}, {12, &main_menu_items[9]},
+    {1, &main_menu_items[1]},  {2, &main_menu_items[0]},  {3, &main_menu_items[8]},  {4, &main_menu_items[2]},
+    {5, &main_menu_items[7]},  {6, &main_menu_items[6]},  {7, &options_items[0]},    {8, &options_items[1]},
+    {9, &options_items[2]},    {10, &options_items[3]},   {11, &main_menu_items[9]}, {12, &main_menu_items[10]},
     {19, &options_items[6]},   {23, &channel_details_item}, {24, &main_menu_items[4]},
-    {25, &options_items[7]},   {26, &main_menu_items[3]}, // 20, the theme: not here (the design's colours)
+    {25, &options_items[8]},   {26, &main_menu_items[3]}, // 20, the theme: not here (the design's colours)
 };
 
 const ui_item_t *menus_quick_item(int menu)

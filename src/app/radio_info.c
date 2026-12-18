@@ -32,7 +32,8 @@
  * the page of the item:
  *   - time, date, location: typed with the digits (the knob or LEFT deletes one), the left key sets it when complete
  *     (the clock and the real time clock, in the time zone shown; the location of the settings), the right key clears
- *     what was typed, else goes back to the list. On the location page UP / DOWN choose N / S, with SK2 E / W.
+ *     what was typed, else goes back to the list. On the location page UP / DOWN choose the latitude or the
+ *     longitude, # switches its N / S or E / W.
  *   - the battery graph: the average voltage every 40 s (battery.c), 6.4 V at the bottom to 8.2 V at the top, the
  *     7 V and 8 V lines dotted; LEFT / RIGHT bars or dots.
  */
@@ -46,6 +47,7 @@
 #include "battery.h"
 #include "datetime.h"
 #include "settings.h"
+#include "position.h"
 #include "systime.h"
 #include "sound.h"
 #include "menus.h"
@@ -53,7 +55,15 @@
 #define REFRESH_MS      1000
 #define LOCATION_UNSET  0x7F000000UL // settings.location_lat never set
 #define LOCATION_SOUTH  0x80000000UL
-#define ENTRY_Y         50
+#define READING_Y       50 // the graph's voltage and percentage
+// The pages' entries: a field each, plain (as number_entry.c's): the name small above the value typed in roboto32, a
+// line under it (the accent for the field being typed), then the current value under
+#define FIELD_Y         (HEADER_LINE_Y + 6)
+#define FIELD_H         56
+#define FIELD_GAP       8
+#define UNDERLINE_H     2
+#define VALUE_Y         12 // in the field, roboto32's line top: the digits' baseline 42 rows down, the cursor under
+#define CURSOR_H        4  // as digit_entry_draw()'s
 #define GRAPH_POINTS    94 // 2 pixels each
 #define GRAPH_LEFT      40
 #define GRAPH_TOP       96
@@ -76,8 +86,9 @@ enum {
 
 static int page = PAGE_LIST;
 static int selected = 0;
-static char digits[DIGITS_MAX + 1];
-static int digit_count = 0;
+static char digits[DIGITS_MAX]; // in their places: the location's latitude in 0 - 5, its longitude in 6 - 12
+static int counts[2] = {0, 0};  // the digits typed in each field (the date and the time have one)
+static int field = 0;           // the field the digits go to: the location's latitude 0, its longitude 1
 static bool south = false;
 static bool west = false;
 static bool graph_dots = false;
@@ -87,29 +98,6 @@ static bool graph_dots = false;
 static int32_t offset_s(void) // of the time shown (the time zone when local)
 {
     return (int32_t)(datetime_shown() - datetime_now());
-}
-
-// The settings' fixed point: sign bit 31, degrees 30:23, 1/100000 below
-static int32_t location_e5(uint32_t fixed)
-{
-    int32_t value = (int32_t)(((fixed & 0x7FFFFFFF) >> 23) * 100000UL) + (int32_t)(fixed & 0x7FFFFF);
-
-    return (fixed & LOCATION_SOUTH) ? -value : value;
-}
-
-// The 6 character Maidenhead locator (buildLocationAndMaidenheadStrings())
-static void maidenhead(char *out)
-{
-    int32_t lon = location_e5(settings.location_lon) + 18000000;
-    int32_t lat = location_e5(settings.location_lat) + 9000000;
-
-    out[0] = (char)('A' + (lon / 2000000));
-    out[1] = (char)('A' + (lat / 1000000));
-    out[2] = (char)('0' + ((lon % 2000000) / 200000));
-    out[3] = (char)('0' + ((lat % 1000000) / 100000));
-    out[4] = (char)('a' + (((lon % 200000) * 24) / 200000));
-    out[5] = (char)('a' + (((lat % 100000) * 24) / 100000));
-    out[6] = '\0';
 }
 
 static void format_degrees(char *out, size_t size, uint32_t fixed, char positive, char negative)
@@ -131,7 +119,7 @@ static const char *item_value(int item, char *buffer, size_t size)
 {
     datetime_fields_t now;
     int volts_x10 = battery_voltage_x10();
-    uint32_t minutes = systime_get_ms() / 60000UL;
+    uint32_t minutes = ui_frame_ms() / 60000UL;
 
     datetime_to_fields(datetime_shown(), &now);
     switch (item) {
@@ -151,12 +139,16 @@ static const char *item_value(int item, char *buffer, size_t size)
             }
             snprintf(buffer, size, "%04u-%02u-%02u", now.year, now.month, now.day);
             return buffer;
-        case ITEM_LOCATION:
-            if (settings.location_lat == LOCATION_UNSET) {
+        case ITEM_LOCATION: {
+            int32_t lat;
+            int32_t lon;
+
+            if (!position_own(&lat, &lon)) {
                 return text(TEXT_NOT_SET);
             }
-            maidenhead(buffer);
+            position_locator(buffer, lat, lon);
             return buffer;
+        }
         case ITEM_UPTIME:
             snprintf(buffer, size, "%lu:%02lu", (unsigned long)(minutes / 60), (unsigned long)(minutes % 60));
             return buffer;
@@ -170,6 +162,21 @@ static const char *item_value(int item, char *buffer, size_t size)
 static int digits_needed(void)
 {
     return (page == ITEM_LOCATION) ? 13 : ((page == ITEM_DATE) ? 8 : 6);
+}
+
+static int field_first(int f)
+{
+    return (f == 1) ? 6 : 0;
+}
+
+static int field_size(int f)
+{
+    return (page != ITEM_LOCATION) ? digits_needed() : ((f == 1) ? 7 : 6);
+}
+
+static int typed_count(void)
+{
+    return counts[0] + counts[1];
 }
 
 static int value_of(int first, int count)
@@ -188,7 +195,7 @@ static bool set_entry(void)
     datetime_fields_t f;
     int32_t offset = offset_s();
 
-    if (digit_count != digits_needed()) {
+    if (typed_count() != digits_needed()) {
         return false;
     }
     if (page == ITEM_LOCATION) {
@@ -200,6 +207,7 @@ static bool set_entry(void)
         }
         settings.location_lat = ((uint32_t)lat_deg << 23) + ((uint32_t)value_of(2, 4) * 10) + (south ? LOCATION_SOUTH : 0);
         settings.location_lon = ((uint32_t)lon_deg << 23) + ((uint32_t)value_of(9, 4) * 10) + (west ? LOCATION_SOUTH : 0);
+        settings_changed(); // kept over power off
         settings_save_if_changed();
         return true;
     }
@@ -230,12 +238,11 @@ static bool set_entry(void)
 static void open_page(int item)
 {
     page = item;
-    digit_count = 0;
-    digits[0] = '\0';
-    if ((item == ITEM_LOCATION) && (settings.location_lat != LOCATION_UNSET)) {
-        south = (settings.location_lat & LOCATION_SOUTH) != 0;
-        west = (settings.location_lon & LOCATION_SOUTH) != 0;
-    }
+    counts[0] = 0;
+    counts[1] = 0;
+    field = 0;
+    south = (settings.location_lat != LOCATION_UNSET) && ((settings.location_lat & LOCATION_SOUTH) != 0);
+    west = (settings.location_lat != LOCATION_UNSET) && ((settings.location_lon & LOCATION_SOUTH) != 0); // else N, E
 }
 
 /* Screen */
@@ -258,27 +265,36 @@ static bool handle_entry(const ui_event_t *ev)
     bool press = (ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_REPEAT);
     int digit = ui_key_digit(ev->key);
 
-    if ((ev->type == UI_EVENT_KEY_PRESS) && (digit >= 0) && (digit_count < digits_needed())) {
-        digits[digit_count++] = (char)('0' + digit);
-        digits[digit_count] = '\0';
+    if ((ev->type == UI_EVENT_KEY_PRESS) && (digit >= 0) && (page == ITEM_LOCATION) && (field == 0) &&
+        (counts[0] == field_size(0)) && (counts[1] < field_size(1))) {
+        field = 1; // a digit after the latitude goes on to the longitude; until then # is still the latitude's N / S
+    }
+    if ((ev->type == UI_EVENT_KEY_PRESS) && (digit >= 0) && (counts[field] < field_size(field))) {
+        digits[field_first(field) + counts[field]++] = (char)('0' + digit);
         return true;
     }
     if ((press && (ev->key == UI_KEY_LEFT)) || ((ev->type == UI_EVENT_ROTARY) && (ev->steps < 0))) {
-        if (digit_count > 0) {
-            digits[--digit_count] = '\0';
+        if ((field == 1) && (counts[1] == 0)) {
+            field = 0; // back into the latitude, as the digits were typed
+        }
+        if (counts[field] > 0) {
+            counts[field]--;
         }
         return true;
     }
-    if ((page == ITEM_LOCATION) && press && ((ev->key == UI_KEY_UP) || (ev->key == UI_KEY_DOWN))) {
-        if (ev->modifiers & UI_MODIFIER_SK2) {
-            west = (ev->key == UI_KEY_DOWN);
+    if ((page == ITEM_LOCATION) && (ev->type == UI_EVENT_KEY_PRESS) &&
+        ((ev->key == UI_KEY_UP) || (ev->key == UI_KEY_DOWN) || (ev->key == UI_KEY_HASH))) {
+        if (ev->key != UI_KEY_HASH) {
+            field = (ev->key == UI_KEY_DOWN) ? 1 : 0; // the field typed in
+        } else if (field == 0) {
+            south = !south;
         } else {
-            south = (ev->key == UI_KEY_DOWN);
+            west = !west;
         }
         return true;
     }
     if ((ev->type == UI_EVENT_KEY_PRESS) && (ev->key == UI_KEY_GREEN)) {
-        if (digit_count == 0) {
+        if (typed_count() == 0) {
             page = PAGE_LIST;
         } else if (set_entry()) {
             ui_key_beep(SOUND_ACK);
@@ -289,9 +305,10 @@ static bool handle_entry(const ui_event_t *ev)
         return true;
     }
     if ((ev->type == UI_EVENT_KEY_RELEASE) && (ev->key == UI_KEY_RED) && !ev->long_press) {
-        if (digit_count > 0) {
-            digit_count = 0;
-            digits[0] = '\0';
+        if (typed_count() > 0) {
+            counts[0] = 0;
+            counts[1] = 0;
+            field = 0;
         } else {
             page = PAGE_LIST;
         }
@@ -344,7 +361,7 @@ static void draw_list(void)
 {
     char values[ITEMS][24];
 
-    list_view_draw_title(text(TEXT_RADIO_INFO), NULL);
+    bars_draw_title(text(TEXT_RADIO_INFO), NULL);
     for (int i = 0; i < ITEMS; i++) {
         list_view_row_t row = {.icon = ICONS_COUNT, .name = item_name(i)};
 
@@ -352,20 +369,28 @@ static void draw_list(void)
         row.selected = (i == selected);
         list_view_draw_row(i, &row);
     }
-    bottom_bar_draw_soft_keys(((selected == ITEM_BATTERY) || (selected == ITEM_UPTIME))
+    bars_draw_keys(((selected == ITEM_BATTERY) || (selected == ITEM_UPTIME))
                                   ? NULL
                                   : text((selected == ITEM_GRAPH) ? TEXT_UI_SELECT : TEXT_UI_EDIT),
                               text(TEXT_UI_BACK));
 }
 
-// A field from a template ('0' where a digit goes): the digits typed for it, the rest of the template dim
-static int32_t draw_field(int32_t y, const char *label, const char *hint, const char *template, int first, int count)
+// A field from a template ('0' where a digit goes): its name small on the left above the value, a hint on the right,
+// the digits typed for it, the rest of the template unlit and the next digit underlined (as digit_entry_draw()); under
+// it an accent line while it is the field typed in (f), else a faint separator; the name in the accent colour and the
+// cursor only on the field typed in; returns the y under it
+static int32_t draw_field(int32_t y, const char *label, const char *hint, const char *template, int f)
 {
+    const font_t *font = &font_roboto32_bold;
     char typed[24];
-    int entered = CLAMP(digit_count - first, 0, count);
+    int first = field_first(f);
+    int count = field_size(f);
+    int entered = counts[f];
     int slot = 0;
     int split = 0;
+    int next = -1; // the template's character the next digit goes to; -1: complete
     int length = (int)strlen(template);
+    bool typing = (f == field);
 
     snprintf(typed, sizeof(typed), "%s", template);
     for (int i = 0; i < length; i++) {
@@ -373,6 +398,8 @@ static int32_t draw_field(int32_t y, const char *label, const char *hint, const 
             if (slot < entered) {
                 typed[i] = digits[first + slot];
                 split = i + 1;
+            } else if (slot == entered) {
+                next = i;
             }
             slot++;
         }
@@ -382,11 +409,25 @@ static int32_t draw_field(int32_t y, const char *label, const char *hint, const 
     }
     typed[split] = '\0';
 
-    draw_text(WIDGET_MARGIN, y, label, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
-    draw_text(FB_WIDTH - WIDGET_MARGIN, y, hint, &font_roboto14, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_DIM);
-    draw_text(WIDGET_MARGIN, y + 24, template, &font_roboto32_bold, FONT_ALIGN_LEFT, THEME_COLOUR_OFF);
-    draw_text(WIDGET_MARGIN, y + 24, typed, &font_roboto32_bold, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
-    return y + 70;
+    draw_text(WIDGET_SAFE, y + 3, label, &font_roboto12_bold, FONT_ALIGN_LEFT,
+              typing ? THEME_COLOUR_ACCENT : THEME_COLOUR_TEXT_LABEL);
+    draw_text(FB_WIDTH - WIDGET_SAFE, y + 3, hint, &font_roboto12, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
+    draw_text(WIDGET_SAFE, y + VALUE_Y, template, font, FONT_ALIGN_LEFT, THEME_COLOUR_OFF);
+    draw_text(WIDGET_SAFE, y + VALUE_Y, typed, font, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
+    if (typing && (next >= 0)) {
+        char before[24];
+
+        snprintf(before, sizeof(before), "%.*s", next, template);
+        draw_fill_rect(WIDGET_SAFE + font_text_width(font, before), y + VALUE_Y + font->line_height - 2,
+                       font_text_width(font, "0"), CURSOR_H, THEME_COLOUR_ACCENT);
+    }
+    if (typing) {
+        draw_fill_rect(WIDGET_SAFE, y + FIELD_H - UNDERLINE_H, FB_WIDTH - (2 * WIDGET_SAFE), UNDERLINE_H,
+                       THEME_COLOUR_ACCENT);
+    } else {
+        separator_draw(WIDGET_SAFE, y + FIELD_H - 1, FB_WIDTH - (2 * WIDGET_SAFE));
+    }
+    return y + FIELD_H + FIELD_GAP;
 }
 
 static void draw_entry(void)
@@ -394,18 +435,17 @@ static void draw_entry(void)
     char hint[48];
     char value[48];
     char line[64];
-    int32_t y = ENTRY_Y;
+    int32_t y = FIELD_Y;
 
-    list_view_draw_title(item_name(page), NULL);
+    bars_draw_title(item_name(page), NULL);
     if (page == ITEM_LOCATION) {
         char template[16];
 
-        snprintf(hint, sizeof(hint), "%s N/S", text(TEXT_UI_UP_DOWN));
         snprintf(template, sizeof(template), "00.0000%c", south ? 'S' : 'N');
-        y = draw_field(y, text(TEXT_UI_LATITUDE), hint, template, 0, 6);
-        snprintf(hint, sizeof(hint), "SK2+%s E/W", text(TEXT_UI_UP_DOWN));
+        // the hemisphere key, one text a field so a language can word them (the letters stay N S E W, as in the field)
+        y = draw_field(y, text(TEXT_UI_LATITUDE), text(TEXT_UI_HASH_N_S), template, 0);
         snprintf(template, sizeof(template), "000.0000%c", west ? 'W' : 'E');
-        y = draw_field(y, text(TEXT_UI_LONGITUDE), hint, template, 6, 7);
+        y = draw_field(y, text(TEXT_UI_LONGITUDE), text(TEXT_UI_HASH_E_W), template, 1);
     } else {
         int32_t quarters = offset_s() / (15 * 60);
         int32_t q = (quarters < 0) ? -quarters : quarters;
@@ -418,12 +458,12 @@ static void draw_entry(void)
         } else {
             snprintf(hint, sizeof(hint), "%s UTC%c%d", text(TEXT_LOCAL), (quarters < 0) ? '-' : '+', (int)(q / 4));
         }
-        y = draw_field(y, item_name(page), hint, (page == ITEM_DATE) ? "0000-00-00" : "00:00:00", 0, digits_needed());
+        y = draw_field(y, item_name(page), hint, (page == ITEM_DATE) ? "0000-00-00" : "00:00:00", 0);
     }
 
-    draw_hline(WIDGET_MARGIN, y, FB_WIDTH - (2 * WIDGET_MARGIN), THEME_COLOUR_LINE);
+    // Under the fields: the current value, the location's degrees too
     snprintf(line, sizeof(line), "%s  %s", text(TEXT_UI_NOW), item_value(page, value, sizeof(value)));
-    draw_text(WIDGET_MARGIN, y + 8, line, &font_roboto20, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_SECOND);
+    draw_text(WIDGET_SAFE, y, line, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
     if ((page == ITEM_LOCATION) && (settings.location_lat != LOCATION_UNSET)) {
         char lat[16];
         char lon[16];
@@ -431,9 +471,9 @@ static void draw_entry(void)
         format_degrees(lat, sizeof(lat), settings.location_lat, 'N', 'S');
         format_degrees(lon, sizeof(lon), settings.location_lon, 'E', 'W');
         snprintf(line, sizeof(line), "%s  %s", lat, lon);
-        draw_text(WIDGET_MARGIN, y + 34, line, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
+        draw_text(WIDGET_SAFE, y + 24, line, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
     }
-    bottom_bar_draw_soft_keys("OK", text((digit_count != 0) ? TEXT_UI_CANCEL : TEXT_UI_BACK));
+    bars_draw_keys("OK", text((typed_count() != 0) ? TEXT_UI_CANCEL : TEXT_UI_BACK));
 }
 
 static int32_t graph_y(int volts_x10)
@@ -454,9 +494,9 @@ static void draw_graph(void)
     int volts_x10 = battery_voltage_x10();
     char buffer[32];
 
-    list_view_draw_title(text(TEXT_UI_BATTERY_GRAPH), NULL);
+    bars_draw_title(text(TEXT_UI_BATTERY_GRAPH), NULL);
     snprintf(buffer, sizeof(buffer), "%d.%dV  %d%%", volts_x10 / 10, volts_x10 % 10, battery_percent());
-    draw_text(WIDGET_MARGIN, ENTRY_Y, buffer, &font_roboto22, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
+    draw_text(WIDGET_SAFE, READING_Y, buffer, &font_roboto22, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
 
     draw_fill_rect(GRAPH_LEFT - 3, GRAPH_TOP, 1, (GRAPH_BOTTOM - GRAPH_TOP) + 3, THEME_COLOUR_TEXT_LABEL);
     draw_fill_rect(GRAPH_LEFT - 3, GRAPH_BOTTOM + 2, (right - GRAPH_LEFT) + 3, 1, THEME_COLOUR_TEXT_LABEL);
@@ -481,7 +521,7 @@ static void draw_graph(void)
             draw_fill_rect(x, y, 3, 1, THEME_COLOUR_TEXT_SECOND);
         }
     }
-    bottom_bar_draw_soft_keys(NULL, text(TEXT_UI_BACK));
+    bars_draw_keys(NULL, text(TEXT_UI_BACK));
 }
 
 static void draw(void)

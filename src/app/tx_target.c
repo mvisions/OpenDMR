@@ -42,6 +42,8 @@
 #include "p25_radio.h"
 #include "nxdn_radio.h"
 #include "m17_radio.h"
+#include "ysf_radio.h"
+#include "dstar_radio.h"
 #include "nxdn_id.h"
 
 #define TS_MASK           0x03
@@ -51,6 +53,15 @@
 tx_target_source_t tx_target_source(void)
 {
     return vfo_screen_is_home() ? (tx_target_source_t)vfo_screen_current() : TX_TARGET_CHANNEL;
+}
+
+// The TG / PC entered or picked: a codeplug channel's for now (RAM, tx_target_channel_forget()), the VFOs' in the
+// settings (kept over power off, as before: both VFOs share it)
+static uint32_t channel_override_tg;
+
+static uint32_t *override_tg(void)
+{
+    return (tx_target_source() == TX_TARGET_CHANNEL) ? &channel_override_tg : &settings.override_tg;
 }
 
 static int manual_timeslot(void)
@@ -70,22 +81,26 @@ static void set_contact_overridden(bool on)
     settings.ts_manual_override = on ? (settings.ts_manual_override | bit) : (settings.ts_manual_override & ~bit);
 }
 
-// The RX group's TG at current_index_in_trx_group_list, else the channel's contact; false: none
+// The TG stepped to in the RX group list (current_index_in_trx_group_list, LEFT / RIGHT), else the channel's own
+// contact (its TX contact: TX_TARGET_GROUP_NONE until stepped, so a channel transmits where its codeplug says), else
+// the RX group's first TG; false: none
 static bool channel_contact(const codeplug_channel_t *channel, codeplug_contact_t *contact)
 {
     codeplug_rx_group_t group;
     int16_t *index = &settings.current_index_in_trx_group_list[(tx_target_source() + 1) % 3];
+    bool has_group = (channel->rx_group_list != 0) && codeplug_get_rx_group(channel->rx_group_list, &group) &&
+                     (group.contact_count > 0);
 
-    if ((channel->rx_group_list != 0) && codeplug_get_rx_group(channel->rx_group_list, &group) &&
-        (group.contact_count > 0)) {
-        if ((*index < 0) || (*index >= group.contact_count)) {
-            *index = 0;
-        }
-        if (codeplug_get_contact(group.contacts[*index], contact)) {
-            return true;
-        }
+    if (has_group && (*index >= group.contact_count)) {
+        *index = TX_TARGET_GROUP_NONE;
     }
-    return (channel->contact != 0) && codeplug_get_contact(channel->contact, contact);
+    if (has_group && (*index >= 0) && codeplug_get_contact(group.contacts[*index], contact)) {
+        return true;
+    }
+    if ((channel->contact != 0) && codeplug_get_contact(channel->contact, contact)) {
+        return true;
+    }
+    return has_group && codeplug_get_contact(group.contacts[0], contact);
 }
 
 void tx_target_get(const codeplug_channel_t *channel, tx_target_t *target)
@@ -95,12 +110,14 @@ void tx_target_get(const codeplug_channel_t *channel, tx_target_t *target)
     int contact_ts = 0;
 
     memset(target, 0, sizeof(*target));
-    if (settings.override_tg != 0) {
-        bool pc = ((settings.override_tg >> 24) == TX_TARGET_PC_FLAG);
-        uint32_t number = settings.override_tg & CODEPLUG_CONTACT_ID_MAX;
+    uint32_t picked = *override_tg();
+
+    if (picked != 0) {
+        bool pc = ((picked >> 24) == TX_TARGET_PC_FLAG);
+        uint32_t number = picked & CODEPLUG_CONTACT_ID_MAX;
         int index = codeplug_contact_find(number, (pc ? CODEPLUG_CALL_PRIVATE : CODEPLUG_CALL_GROUP), 0);
 
-        target->id = settings.override_tg;
+        target->id = picked;
         target->overridden = true;
         if ((index != 0) && codeplug_get_contact(index, &contact)) {
             codeplug_text_name(contact.name, CODEPLUG_NAME_LENGTH, target->name, sizeof(target->name));
@@ -144,18 +161,26 @@ void tx_target_apply(codeplug_channel_t *channel, tx_target_t *target)
         return;
     }
     if (channel->mode == CODEPLUG_MODE_NXDN) {
-        // NXDN: the same target, group or individual calls of 16 bits (none or over 16 bits: TG 1); the channel's
-        // RAN, our NXDN ID (nxdn_id.h)
+        // NXDN: the same target, group or individual calls of 16 bits (none or over 16 bits: fallback to contact or TG 1);
+        // the channel's RAN, our NXDN ID (nxdn_id.h)
         tx_target_get(channel, target);
         bool pc = ((target->id >> 24) == TX_TARGET_PC_FLAG);
         uint32_t id = target->id & CODEPLUG_CONTACT_ID_MAX;
         if ((id == 0) || (id > 0xFFFF)) {
-            memset(target, 0, sizeof(*target));
-            target->id = 1;
-            target->timeslot = 1;
-            snprintf(target->name, sizeof(target->name), "%s 1", text(TEXT_TG));
-            pc = false;
-            id = 1;
+            codeplug_contact_t c;
+            if (channel_contact(channel, &c) && (c.id > 0) && (c.id <= 0xFFFF)) {
+                id = c.id;
+                target->id = id;
+                codeplug_text_name(c.name, CODEPLUG_NAME_LENGTH, target->name, sizeof(target->name));
+                pc = (c.call_type == CODEPLUG_CALL_PRIVATE);
+            } else {
+                memset(target, 0, sizeof(*target));
+                target->id = 1;
+                target->timeslot = 1;
+                snprintf(target->name, sizeof(target->name), "%s 1", text(TEXT_TG));
+                pc = false;
+                id = 1;
+            }
         }
         nxdn_radio_set_target(codeplug_nxdn_ran(channel), nxdn_id_get(), (uint16_t)id, pc);
         return;
@@ -164,18 +189,33 @@ void tx_target_apply(codeplug_channel_t *channel, tx_target_t *target)
         m17_radio_set_can(codeplug_m17_can(channel)); // to ALL (m17_radio.h)
         return;
     }
+    if (channel->mode == CODEPLUG_MODE_YSF) {
+        ysf_radio_set_dgid(codeplug_ysf_dgid(channel)); // to ALL (ysf_radio.h)
+        return;
+    }
+    if (channel->mode == CODEPLUG_MODE_DSTAR) {
+        dstar_radio_set_channel(codeplug_dstar_via_repeater(channel)); // simplex or via the settings' repeater
+        return;
+    }
     if (channel->mode != CODEPLUG_MODE_DMR) {
         return;
     }
     tx_target_get(channel, target);
+    uint32_t tx_id = target->id; // 0: none, TG 9 for the radio (dmr_set_tx_id())
+    if ((target->id & CODEPLUG_CONTACT_ID_MAX) == 0) {
+        // No contact (an FM channel switched to DMR with the keys, a DMR channel without one): TG 9, the local group,
+        // shown on the channel. TG 0 isn't a call: receivers don't show it, repeaters and BrandMeister drop it
+        target->id = DMR_DEFAULT_TG;
+        snprintf(target->name, sizeof(target->name), "%s %d", text(TEXT_TG), DMR_DEFAULT_TG);
+    }
     channel->flag2 = (uint8_t)((target->timeslot == 2) ? (channel->flag2 | FLAG2_TIMESLOT_2)
                                                        : (channel->flag2 & ~FLAG2_TIMESLOT_2));
-    dmr_set_tx_id(target->id);
+    dmr_set_tx_id(tx_id);
 }
 
 void tx_target_set(uint32_t id, bool private_call)
 {
-    settings.override_tg = (id & CODEPLUG_CONTACT_ID_MAX) | (private_call ? ((uint32_t)TX_TARGET_PC_FLAG << 24) : 0);
+    *override_tg() = (id & CODEPLUG_CONTACT_ID_MAX) | (private_call ? ((uint32_t)TX_TARGET_PC_FLAG << 24) : 0);
     settings_changed();
 }
 
@@ -195,7 +235,7 @@ void tx_target_toggle_timeslot(const codeplug_channel_t *channel)
 
     tx_target_get(channel, &target);
     tx_target_set_timeslot(3 - target.timeslot);
-    if ((tx_target_source() != TX_TARGET_CHANNEL) && (settings.override_tg == 0) && channel_contact(channel, &contact) &&
+    if ((tx_target_source() != TX_TARGET_CHANNEL) && (*override_tg() == 0) && channel_contact(channel, &contact) &&
         (codeplug_contact_timeslot(&contact) != 0)) {
         set_contact_overridden(true);
     }
@@ -217,30 +257,75 @@ int tx_target_step_group(const codeplug_channel_t *channel, int step)
     int stepped = -1;
 
     if ((channel->rx_group_list != 0) && codeplug_get_rx_group(channel->rx_group_list, &group) &&
-        (group.contact_count > 1) && (settings.override_tg == 0)) {
-        *index = (int16_t)((((*index + step) % group.contact_count) + group.contact_count) % group.contact_count);
+        (group.contact_count > 1) && (*override_tg() == 0)) {
+        int from = *index;
+
+        if ((from < 0) || (from >= group.contact_count)) {
+            // not stepped yet: from what is shown. No contact: the first TG; the contact: its place in the group, else
+            // (not in it) from before the first TG, so + gives the first and - the last
+            from = ((channel->contact == 0) || (step < 0)) ? 0 : -1;
+            for (int k = 0; (channel->contact != 0) && (k < group.contact_count); k++) {
+                if (group.contacts[k] == channel->contact) {
+                    from = k;
+                    break;
+                }
+            }
+        }
+        *index = (int16_t)((((from + step) % group.contact_count) + group.contact_count) % group.contact_count);
         stepped = *index;
         if ((tx_target_source() == TX_TARGET_CHANNEL) && codeplug_get_contact(group.contacts[*index], &contact)) {
             tx_target_set_timeslot(codeplug_contact_timeslot(&contact)); // 0: the channel's
         }
     }
-    settings.override_tg = 0;
+    *override_tg() = 0;
     set_contact_overridden(false); // updateTrxID()
     settings_changed();
     return stepped;
 }
 
 // What was picked for a codeplug channel lasts until another channel, the VFO, or power off: the TG / PC picked, the
-// RX group's TG stepped to, the timeslot set (channel_screen.c). In the settings meanwhile, so dropped here.
+// RX group's TG stepped to, the timeslot set (channel_screen.c). The last two are in the settings meanwhile, so dropped
+// here (the VFOs' own are left alone)
 void tx_target_channel_forget(void)
 {
     uint16_t channel_bits = (uint16_t)((TS_MASK << (2 * TX_TARGET_CHANNEL)) | (1U << (TS_CONTACT_SHIFT + TX_TARGET_CHANNEL)));
     int16_t *index = &settings.current_index_in_trx_group_list[(TX_TARGET_CHANNEL + 1) % 3];
 
-    if ((settings.override_tg != 0) || ((settings.ts_manual_override & channel_bits) != 0) || (*index != 0)) {
-        settings.override_tg = 0;
+    channel_override_tg = 0;
+    if (((settings.ts_manual_override & channel_bits) != 0) || (*index != TX_TARGET_GROUP_NONE)) {
         settings.ts_manual_override = (uint16_t)(settings.ts_manual_override & ~channel_bits);
-        *index = 0;
+        *index = TX_TARGET_GROUP_NONE;
         settings_changed();
     }
+}
+
+// The bits of settings.ts_manual_override a source has: its timeslot, its "the contact's overridden"
+static uint16_t timeslot_bits(tx_target_source_t source)
+{
+    return (uint16_t)((TS_MASK << (2 * source)) | (1U << (TS_CONTACT_SHIFT + source)));
+}
+
+// A VFO's contact or TG list changed in its details (#516): what was picked on it gives way, so the new contact is
+// used: the TG / PC picked (both VFOs share it), the RX group's TG stepped to and the timeslot set on this VFO
+void tx_target_vfo_forget(int vfo)
+{
+    tx_target_source_t source = (vfo == 1) ? TX_TARGET_VFO_B : TX_TARGET_VFO_A;
+    int16_t *index = &settings.current_index_in_trx_group_list[(source + 1) % 3];
+
+    settings.override_tg = 0;
+    settings.ts_manual_override = (uint16_t)(settings.ts_manual_override & ~timeslot_bits(source));
+    *index = TX_TARGET_GROUP_NONE;
+    settings_changed();
+}
+
+// A VFO's timeslot changed in its details (#516): used over a timeslot set before with * and over the contact's own,
+// as * sets it
+void tx_target_vfo_set_timeslot(int vfo, int timeslot)
+{
+    tx_target_source_t source = (vfo == 1) ? TX_TARGET_VFO_B : TX_TARGET_VFO_A;
+
+    settings.ts_manual_override = (uint16_t)((settings.ts_manual_override & ~timeslot_bits(source)) |
+                                             ((timeslot & TS_MASK) << (2 * source)) |
+                                             (1U << (TS_CONTACT_SHIFT + source)));
+    settings_changed();
 }

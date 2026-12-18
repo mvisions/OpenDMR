@@ -74,6 +74,7 @@ static uint32_t saved_sync[4];
 static bool saved_p25_sync;
 
 static volatile bool tx_active;
+static volatile bool tx_timed; // the send timer started by this transmission's reset: its interrupts taken
 
 bool p25_phy_active(void)
 {
@@ -247,6 +248,8 @@ static uint32_t nxdn_saved_wm, nxdn_saved_bw, nxdn_saved_dev, nxdn_saved_phy_wm;
 static uint32_t nxdn_last_sw;
 static uint32_t sw_seen_us;  // when the last change of FM_ADDR_SW was seen (late by up to the reader's poll: safe)
 static bool early_done;      // the first quarter of the half being written already read (afrec_read())
+static bool read_parts;      // afrec_start(): the half being written read as it comes
+static int parts_n;          // samples of the half being written read already (read_parts)
 static bool early_skip;      // that half not read early (the reader came too late)
 static uint32_t sw_changes;  // changes of FM_ADDR_SW seen since the start: early reads from the second on (after the
                              // first, once after the power-on, a quarter read early still changed)
@@ -254,16 +257,19 @@ static uint32_t nxdn_bw = NXDN_FM_BW_VALUE; // the recording's FM_BANDWIDTH (afr
 volatile uint32_t afrec_rewrites; // WORK_MODE / FM_BANDWIDTH found changed and put back
 volatile uint32_t afrec_early_late; // early reads given up: the reader came too late (a change of FM_ADDR_SW missed?)
 volatile uint32_t afrec_early = 1; // not 0: the first quarter of a half read while the modem writes the second (tests)
+volatile uint32_t afrec_half_us;   // when the last half was seen finished (afrec_read(): late by up to its caller's poll)
 #define EARLY_US 18000             // a quarter (128 samples) is 16 ms: read 2 ms after it should be written ...
 #define LATE_US  30000             // ... but not after 30 ms: a half is 32 ms, a change of FM_ADDR_SW not seen by then
                                    // was missed (the reader held up): which half is written then is not known
-#ifdef OPENDMR_DEBUG
+#define PARTS_LATE_US 2000 // read_parts: the samples written this long before (the modem's half switch seen late)
+#define PARTS_MIN     8    // ... at least this many
+#ifdef OPENDMR_DEBUG_MODEM
 // the check: a quarter read early, compared with the same samples once its half is finished (they must not change)
 static int16_t early_copy[128];
 volatile uint32_t afrec_early_checks, afrec_early_mismatch;
 #endif
 
-bool afrec_start(uint32_t bw)
+bool afrec_start(uint32_t bw, bool parts)
 {
     if (active || tx_active) {
         return false;
@@ -280,6 +286,8 @@ bool afrec_start(uint32_t bw)
     NXDN_FM_DEV = 0x40A25;
     nxdn_last_sw = NXDN_FM_ADDR_SW & 3;
     early_done = false;
+    read_parts = parts;
+    parts_n = 0;
     early_skip = false;
     sw_changes = 0; // no early read before changes of FM_ADDR_SW are seen (their time unknown)
     return true;
@@ -304,6 +312,11 @@ static void af_copy(int16_t *out, const volatile uint8_t *src, int n)
     }
 }
 
+bool afrec_half_switched(void)
+{
+    return (NXDN_FM_ADDR_SW & 3) != nxdn_last_sw;
+}
+
 // The recording since the last call (16 bit big endian in the modem's RAM, two halves of 256 samples, FM_ADDR_SW
 // naming the finished one) into out: the samples (0: none yet). A half finished: what of it was not read early (256, or
 // its second 128); the half being written, EARLY_US after its start was seen: its first 128 (the modem writes it in
@@ -321,6 +334,25 @@ int afrec_read(int16_t out[256], bool *half_end)
     uint32_t now = systime_get_us();
     if (sw == nxdn_last_sw) { // the half being written (the other one): its first quarter once it is there
         uint32_t since = now - sw_seen_us;
+        if (read_parts) { // the samples written 2 ms before now (the modem writes in order)
+            if ((sw_changes < 2) || early_skip || (since < PARTS_LATE_US)) {
+                return 0;
+            }
+            if (since >= LATE_US) {
+                early_skip = true;
+                afrec_early_late++;
+                return 0;
+            }
+            int avail = (int)((since - PARTS_LATE_US) / 125);
+            avail = (avail > 256) ? 256 : avail;
+            if ((avail - parts_n) < PARTS_MIN) {
+                return 0;
+            }
+            int got = avail - parts_n;
+            af_copy(out, NXDN_AF_RAM + ((sw == 2) ? 0 : 512) + 2 * parts_n, got);
+            parts_n = avail;
+            return got;
+        }
         if ((sw_changes < 2) || early_done || early_skip || !afrec_early || (since < EARLY_US)) {
             return 0;
         }
@@ -331,7 +363,7 @@ int afrec_read(int16_t out[256], bool *half_end)
         }
         early_done = true;
         af_copy(out, NXDN_AF_RAM + ((sw == 2) ? 0 : 512), 128);
-#ifdef OPENDMR_DEBUG
+#ifdef OPENDMR_DEBUG_MODEM
         memcpy(early_copy, out, sizeof(early_copy));
 #endif
         return 128;
@@ -339,8 +371,11 @@ int afrec_read(int16_t out[256], bool *half_end)
     // a half finished: the rest of it
     const volatile uint8_t *src = NXDN_AF_RAM + ((sw == 2) ? 512 : 0);
     int n = 256;
-    if (early_done) {
-#ifdef OPENDMR_DEBUG
+    if (parts_n) { // read in parts: the rest of it
+        af_copy(out, src + 2 * parts_n, 256 - parts_n);
+        n = 256 - parts_n;
+    } else if (early_done) {
+#ifdef OPENDMR_DEBUG_MODEM
         int16_t check[128];
         af_copy(check, src, 128);
         afrec_early_checks++;
@@ -356,10 +391,12 @@ int afrec_read(int16_t out[256], bool *half_end)
     *half_end = true;
     nxdn_last_sw = sw;
     sw_seen_us = now;
+    afrec_half_us = now;
     if (sw_changes < 2) {
         sw_changes++;
     }
     early_done = false;
+    parts_n = 0;
     early_skip = false;
     return n;
 }
@@ -451,6 +488,7 @@ void RAM_CODE p25_phy_rx_slot_isr(void)
 #define TX_BLOCK_DIBITS   (P25_PHY_BLOCK_BYTES * 4)
 #define TX_UNDERRUN_STOP  10
 #define TX_RF_SETUP_MS    30   // radio_phy_tx(): the set up and the PA ramp, then the modem
+#define TX_AT_MAX_US      200000 // p25_phy_tx_begin_at(): the furthest ahead (dmr_soft.c rmo_plan(): under 100 ms)
 #define LAYER2_STATUS_REG (volatile uint32_t *)(MODEM_REG_BASE + 0x041C)
 
 volatile uint32_t p25_phy_tx_state;
@@ -458,6 +496,7 @@ volatile uint32_t p25_phy_tx_blocks;
 volatile uint32_t p25_phy_tx_underrun;
 volatile uint32_t p25_phy_tx_xor; // each dibit sent XOR this: 2 turns the symbols over (+3 <-> -3, +1 <-> -1), a test
 volatile uint32_t p25_phy_tx_isr_n = UINT32_MAX, p25_phy_tx_isr_us, p25_phy_tx_isr_next;
+volatile uint32_t p25_phy_tx_isr_first[4]; // the first interrupts' times (tests)
 
 // the transmit log (tools/debug/p25_txlog.py): the begin, the interrupts, the end
 p25_phy_txlog_t p25_phy_txlog[P25_PHY_TXLOG];
@@ -541,6 +580,12 @@ static void RAM_CODE write_half(int half, const uint8_t *b)
 // the transmit timeslot interrupt (dmr.c timeslot_tx_isr()): half n & 1 is being sent, the next block into the other
 void RAM_CODE p25_phy_tx_isr(void)
 {
+    // Before the reset the timer is the last transmission's (a repeater's wake-up just before: its interrupts came
+    // during the set up, 1 or 2 of them, 2026-11-24): taking them took the FIFO's first blocks and moved the count,
+    // an odd number of them the bursts and the PA gate into the other timeslot
+    if (!tx_timed) {
+        return;
+    }
     uint8_t b[P25_PHY_BLOCK_BYTES];
     uint32_t n = p25_phy_tx_blocks++;
     uint32_t now = systime_get_us();
@@ -549,6 +594,9 @@ void RAM_CODE p25_phy_tx_isr(void)
     bool have = next_block(b);
     write_half((int)((n + 1) & 1), b);
     p25_phy_tx_isr_us = now;
+    if (n < 4) {
+        p25_phy_tx_isr_first[n] = now;
+    }
     p25_phy_tx_isr_next = have;
     p25_phy_tx_isr_n = n;
 }
@@ -560,9 +608,19 @@ void p25_phy_tx_reset(void)
     p25_phy_tx_blocks = p25_phy_tx_underrun = 0;
 }
 
+volatile uint32_t p25_phy_tx_reset_us;
+
 int p25_phy_tx_begin(bool low_power)
 {
+    return p25_phy_tx_begin_at(low_power, 0);
+}
+
+int p25_phy_tx_begin_at(bool low_power, uint32_t at)
+{
     if (active || tx_active) {
+        return -1;
+    }
+    if (at && ((int32_t)(at - systime_get_us()) > TX_AT_MAX_US)) { // a clock gone wrong: not keyed to wait for it
         return -1;
     }
     p25_phy_txlog_n = 0;
@@ -574,15 +632,28 @@ int p25_phy_tx_begin(bool low_power)
     saved_tx_layer2 = *LAYER2_CONTROL;
     saved_tx_txrx = *LAYER2_TXRX_CTRL;
     *LAYER2_TXRX_CTRL = 0;
-    phy_soft_reset(); // the modem's send timing from the start (above)
-    *WORK_MODE = WORK_MODE_PHY_CONTINUOUS;
-    *LAYER2_CONTROL = LAYER2_PHY_SEND;
     uint8_t b[P25_PHY_BLOCK_BYTES];
     next_block(b); // the first block in both halves: half 0 goes first, half 1 is written at the first interrupt
+    if (at) { // asleep until ~1.2 ms before, the rest busy (interrupts on: an interrupt just then delays it some us)
+        while ((int32_t)(at - systime_get_us()) > 1200) {
+            vTaskDelay(1);
+        }
+        while ((int32_t)(at - systime_get_us()) > 0) {
+        }
+    }
+    taskENTER_CRITICAL();
+    phy_soft_reset(); // the modem's send timing from the start (above)
+    p25_phy_tx_reset_us = systime_get_us();
+    p25_phy_tx_blocks = 0;
+    p25_phy_tx_isr_n = UINT32_MAX;
+    tx_timed = true;
+    *WORK_MODE = WORK_MODE_PHY_CONTINUOUS;
+    *LAYER2_CONTROL = LAYER2_PHY_SEND;
     write_half(0, b);
     write_half(1, b);
-    p25_phy_tx_state = 2;
     *LAYER2_TXRX_CTRL = TXRX_PHY_SEND;
+    taskEXIT_CRITICAL();
+    p25_phy_tx_state = 2;
     txlog(0, 1);
     return 0;
 }
@@ -604,6 +675,7 @@ void p25_phy_tx_end(void)
     radio_phy_tx(false, false);
     vTaskDelay(pdMS_TO_TICKS(TX_RF_SETUP_MS));
     tx_active = false;
+    tx_timed = false;
     p25_phy_tx_state = (p25_phy_tx_underrun >= TX_UNDERRUN_STOP) ? 4 : 3;
 }
 

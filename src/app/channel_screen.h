@@ -47,5 +47,14 @@ void channel_screen_forget_power(void);
 // A channel locked out of the scans for good: its Zone Skip, or All Skip in the all channels zone (scan lockouts)
 bool channel_screen_lock_out(int number);
 int channel_screen_scanning(void); // 0 no scan, 1 scanning, 2 standing on a signal (the test interface)
+// The dual watch: channel number shown, in own_zone (the path's, -1: none: the zone in use) when it is there, else in
+// all channels; false: not in use
+bool channel_screen_select(int number, int own_zone);
+// The dual watch, back on a channel path: the squelch it had there, as if changed with the keys (for now, never
+// written; codeplug sql: 0 the band default, 1 .. 21)
+void channel_screen_set_squelch(uint8_t sql);
+// A channel was appended to the zone in use from a menu: read it again on the next entry, so it shows at once
+void channel_screen_zone_changed(void);
+int channel_screen_typed(void); // the channel number being typed (its position in the zone), 0: none
 
 #endif

@@ -39,6 +39,7 @@
 void cable_link_init(void);
 
 // Handles the request received if it is complete; fromMonitor: called by the 1 ms interrupt while the tasks are stalled
+// (only the command line's "mem" requests answered then, the rest refused)
 void cable_link_handle_pending(bool from_monitor);
 
 // A request came in the last second: its bytes on the cable can read as the PTT of the jack
@@ -51,5 +52,8 @@ bool cable_link_used_within(uint32_t ms);
 // packed read): NULL while a CPS write holds a sector. The two are never used at once (a font upload's 4 parts
 // and a CPS write's sector must not interleave)
 uint8_t *cable_link_sector_buffer(void);
+
+// The command line over the cable ('D' 't', app/cli.c), set by main.c: the reply length
+extern uint32_t (*cable_link_cli)(volatile uint8_t *request, volatile uint8_t *reply, uint32_t reply_size);
 
 #endif

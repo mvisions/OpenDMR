@@ -39,7 +39,8 @@
 // Menus and settings as tables (docs/ui-design.md 6.5): the list screen shows a ui_list_t, pushed with
 // ui_push(&list_screen, (void *)&a_list). UP / DOWN move, LEFT / RIGHT change the value of the selected item
 // (decrease / increase), so does the rotary (it never moves); the left key opens or switches it, the right key goes
-// back. A change marks the settings dirty: they are saved when the list is left.
+// back. A change is applied at once, but kept only with OK: from the first one the soft keys are OK (saved, back) and
+// Cancel (everything as before the first change, back; held: home too), and the left key opens nothing meanwhile.
 
 typedef enum {
     UI_ITEM_SCREEN, // opens target (a ui_screen_t) with arg; target NULL: the "not yet" page
@@ -85,6 +86,7 @@ typedef struct {
     void (*format)(char *buffer, size_t size);
     void (*change)(int direction, uint8_t modifiers); // may be NULL
     void (*select)(void);                             // may be NULL
+    bool is_bool; // its variable is a bool (format() gives On or Off; N/A ...): a switch (list_view.c)
 } ui_custom_t;
 
 typedef struct {
@@ -118,7 +120,7 @@ typedef struct {
 
 extern const ui_screen_t list_screen;      // arg: the ui_list_t
 extern const ui_screen_t pick_list_screen; // arg: the ui_pick_list_t
-// The list or pick list on top as "name=value" lines (the test interface, app/test_link.c); false: another screen
+// The list or pick list on top as "name=value" lines (the command line, app/cli.c); false: another screen
 bool ui_list_describe(char *out, size_t size);
 // Opens an item as the left key on it does (a screen or a list)
 void ui_list_open_item(const ui_item_t *item);
@@ -134,6 +136,13 @@ void list_handle_back(const ui_event_t *ev);
 // The item shown on a row of LIST_VIEW_ROWS: the first item on the top row, the last on the bottom one, the selected
 // one in the middle between (the highlight moves at the ends); -1: none
 int list_row_index(int row, int32_t selected, int count);
+// The number shown before a list's row (list_view_row_t.number, the digit keys jump to it): 1 .. LIST_NUMBER_MAX, 0
+// after them
+#define LIST_NUMBER_MAX 99
+uint8_t list_row_number(int index);
+// A digit key in a list of count rows: the row (0 ..) its number jumps to, -1 none. Digits typed one soon after the
+// other are one number ("1" "2": the 12th) while there is such a row, else the last digit starts a new one
+int list_digit_jump(int digit, int count);
 
 // The last place in each menu: a menu opens where it was left, also after a restart (kept in a custom data block,
 // written when the radio is switched off). id: the menu's (ui_list_id() of a name that stays), count: its items now

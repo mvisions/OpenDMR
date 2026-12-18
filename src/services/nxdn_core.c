@@ -27,7 +27,7 @@
  */
 
 /*
- * OpenDMR, service: NXDN48 receive from FM discriminator audio (nxdn_core.h).
+ * OpenDMR, service: NXDN48 and NXDN96 receive from FM discriminator audio (nxdn_core.h).
  *
  * Demodulation (nxdn/README.md, the radio's FM recording): the de-emphasis undone (x + tau dx/dt), a low-pass at
  * 0.6 x the symbol rate, the FSW (TS 1-A Table 4.4-2) searched every 1/3 sample (0.1 symbol) by normalised
@@ -48,13 +48,15 @@
 
 #define Q             12
 #define ONE           (1 << Q)               // a sample
-#define SPS_NOMINAL   13653                  // 10 / 3 samples a symbol, Q12
+#define SPS_48        13653                  // NXDN48 (2400 symbols/s): 10 / 3 samples a symbol, Q12
+#define SPS_96        6827                   // NXDN96 (4800 symbols/s): 5 / 3
+#define SPS_NOMINAL   (r->sps)               // the receiver's (nxdn_rx_init())
 #define HUNT_STEP     1365                   // 1/3 sample
 #define HUNT_FINE     171                    // 1/24 sample
 #define TRACK_STEP    683                    // 1/6 sample
 #define HUNT_THRESH   3482                   // 0.85 (Q12): the correlation to take an FSW while hunting
 #define TRACK_THRESH  2458                   // 0.60: ... and while locked (near where it is due)
-#define HUNT_APART    (3 * SPS_NOMINAL)      // candidates this far apart are different peaks
+#define HUNT_APART    (3 * SPS_NOMINAL)      // candidates this far apart are different peaks (SPS_NOMINAL: r in scope)
 #define HUNT_SPAN     (NXDN_FRAME_SYMS * SPS_NOMINAL) // looked at after the first over it, for the best ...
 #define HUNT_FAST     3891                   // ... but one of 0.95 or more: only its peak (4 symbols), its frame tried
 #define FAST_SPAN     (4 * SPS_NOMINAL)      // at once. A whole frame cost the call's first frame now and then; that
@@ -83,8 +85,12 @@ static uint8_t pn[PAYLOAD]; // the scrambler's bits: 1 inverts the symbol
 static bool tables_ready;
 
 // tests (nxdn/c/test_core.c from the environment): 1 the levels from each frame's decisions (fsk4_relevel(): the FM's
-// non-linearity and DC; DMR's and M17's 3-tap equaliser made it worse here); the input low-pass's cut-off
+// non-linearity and DC; DMR's and M17's 3-tap equaliser made it worse here); 2 that equaliser; 4 each frame's timing
+// refined on all its symbols (frame_decode()). NXDN96 its own: all three (a commercial repeater's recordings through
+// the 25 kHz IF bandwidth, nxdn/py/sym_errors.py: of the symbols 1.09 % wrong with 1, 0.05 % with 1 + 2, 0.02 % with
+// all three); the input low-pass's cut-off (NXDN48)
 volatile int nxdn_rx_opt = 1;
+volatile int nxdn_rx_opt96 = 7;
 int nxdn_rx_lp_hz = 2000;
 
 static void tables(void)
@@ -118,18 +124,26 @@ static void tables(void)
     tables_ready = true;
 }
 
-void nxdn_rx_init(nxdn_rx *r, nxdn_frame_cb cb, void *ctx)
+void nxdn_rx_init(nxdn_rx *r, nxdn_frame_cb cb, void *ctx, bool nxdn96)
 {
     tables();
     memset(r, 0, sizeof(*r));
     fsk4_ring_init(&r->ring, r->buf, NXDN_RING);
-    fsk4_fir_init(&r->lp, lp, r->hist, NXDN_LP_TAPS, LP_SHIFT);
+    if (nxdn96) { // as DMR's and P25's at the same rate (p25_demod.c): taps Q12, unit gain at DC
+        fsk4_fir_init(&r->lp, fsk4_rrc_4800, r->hist, FSK4_RRC_TAPS, 12);
+    } else {
+        fsk4_fir_init(&r->lp, lp, r->hist, NXDN_LP_TAPS, LP_SHIFT);
+    }
+    r->nxdn96 = nxdn96;
+    r->sps = nxdn96 ? SPS_96 : SPS_48;
     r->cb = cb;
     r->ctx = ctx;
     r->period = SPS_NOMINAL;
     r->polarity = 1;
-    r->deemph_q4 = 77; // 4.8 samples
+    r->deemph_q4 = 0; // flat discriminator (AFREC_BW_FLAT: no de-emphasis undone)
     r->hunt_first = -1;
+    r->last_lich = -1;
+    r->coasted = 0;
 }
 
 /* ---- sample access ---- */
@@ -325,21 +339,28 @@ static void vch(const int16_t *sym, uint8_t out[9])
     }
 }
 
-/* ---- a frame ---- */
+#define COAST_FRAMES_MAX 2
+
+static bool is_superframe(uint8_t lich)
+{
+    uint8_t func = NXDN_LICH_FUNC(lich);
+    return (func == 2); // SACCH superframe
+}
 
 static int32_t iabs(int32_t v)
 {
     return (v < 0) ? -v : v;
 }
 
-// The frame at t0 decoded into out; true when it looks real (LICH parity, and the SACCH's CRC on a traffic channel)
-static bool frame_decode(const nxdn_rx *r, int32_t t0, int polarity, int32_t c, nxdn_frame_t *out)
+#ifdef NXDN_DEBUG
+void (*nxdn_debug_frame)(const int16_t *payload, const nxdn_frame_t *f);
+#endif
+
+// The frame's symbols at t0 + k period as levels Q8 (+3: 768), scaled and offset by a fit of its FSW, and in
+// z[NXDN_FRAME_SYMS] the fit's gain (a +-1 in sample units); false: no fit
+static bool frame_levels(const nxdn_rx *r, int32_t t0, int polarity, int32_t *z)
 {
     int32_t v[NXDN_FRAME_SYMS];
-    int16_t p[PAYLOAD];
-    nxdn_frame_t f;
-
-    memset(out, 0, sizeof(*out));
     for (int k = 0; k < NXDN_FRAME_SYMS; k++) {
         v[k] = polarity * at(r, t0 + k * r->period);
     }
@@ -354,12 +375,60 @@ static bool frame_decode(const nxdn_rx *r, int32_t t0, int polarity, int32_t c, 
     if (a <= 0) {
         return false;
     }
-    int32_t z[NXDN_FRAME_SYMS];
     for (int k = 0; k < NXDN_FRAME_SYMS; k++) {
-        z[k] = ((v[k] - b) * 256) / a; // Q8 levels (+3: 768)
+        z[k] = ((v[k] - b) * 256) / a;
     }
-    if (nxdn_rx_opt & 1) { // the four levels from the frame's own decisions, thresholds at their midpoints
+    z[NXDN_FRAME_SYMS] = a;
+    return true;
+}
+
+// how far the symbols are from the nearest level: the sum of the squares (Q8 levels, >> 8)
+static int32_t level_error(const int32_t *z)
+{
+    int32_t sum = 0;
+    for (int k = 0; k < NXDN_FRAME_SYMS; k++) {
+        int32_t v = z[k];
+        int32_t d = (v >= 512) ? (v - 768) : ((v >= 0) ? (v - 256) : ((v >= -512) ? (v + 256) : (v + 768)));
+        d = (d > 2047) ? 2047 : ((d < -2047) ? -2047 : d);
+        sum += (d * d) >> 8;
+    }
+    return sum;
+}
+
+#define REFINE_SPAN 1024 // the frame's timing refined within +-1/4 sample ...
+#define REFINE_STEP 171  // ... in steps of 1/24, to where its symbols are nearest the levels
+
+// The frame at t0 decoded into out; true when it looks real (LICH parity, and the SACCH's CRC on a traffic channel)
+static bool frame_decode(const nxdn_rx *r, int32_t t0, int polarity, int32_t c, nxdn_frame_t *out)
+{
+    int16_t p[PAYLOAD];
+    nxdn_frame_t f;
+    int32_t z[NXDN_FRAME_SYMS + 1], best[NXDN_FRAME_SYMS + 1];
+
+    memset(out, 0, sizeof(*out));
+    if (!frame_levels(r, t0, polarity, best)) {
+        return false;
+    }
+    int opt = r->nxdn96 ? nxdn_rx_opt96 : nxdn_rx_opt;
+    if (opt & 4) {
+        int32_t e_best = level_error(best);
+        for (int32_t d = -REFINE_SPAN; d <= REFINE_SPAN; d += REFINE_STEP) {
+            if ((d != 0) && frame_levels(r, t0 + d, polarity, z)) {
+                int32_t e = level_error(z);
+                if (e < e_best) {
+                    e_best = e;
+                    memcpy(best, z, sizeof(best));
+                }
+            }
+        }
+    }
+    memcpy(z, best, sizeof(z));
+    int32_t a = z[NXDN_FRAME_SYMS];
+    if (opt & 1) { // the four levels from the frame's own decisions, thresholds at their midpoints
         fsk4_relevel(z, NXDN_FRAME_SYMS);
+    }
+    if (opt & 2) { // the 3-tap equaliser (fsk4.h)
+        fsk4_eq3(z, NXDN_FRAME_SYMS);
     }
     for (int k = 0; k < PAYLOAD; k++) {
         int32_t s = z[10 + k];
@@ -377,10 +446,13 @@ static bool frame_decode(const nxdn_rx *r, int32_t t0, int polarity, int32_t c, 
         f.lich = (uint8_t)((f.lich << 1) | lb[k]);
     }
     f.lich_ok = ((lb[0] ^ lb[1] ^ lb[2] ^ lb[3]) == lb[7]);
+    bool can_coast = (r->state == 1) && (r->last_lich >= 0) && is_superframe((uint8_t)r->last_lich) &&
+                     (r->coasted < COAST_FRAMES_MAX);
     int rf = NXDN_LICH_RF(f.lich);
-    if (f.lich_ok && ((rf == 1) || (rf == 2))) { // traffic: SACCH + two halves
+    bool lich_traffic = f.lich_ok && ((rf == 1) || (rf == 2));
+    if (lich_traffic || can_coast) { // traffic: SACCH + two halves
         f.sacch_ok = sacch(&p[LICH_SYMS], &f.sacch_sr, &f.sacch_data);
-        int option = NXDN_LICH_OPTION(f.lich);
+        int option = lich_traffic ? NXDN_LICH_OPTION(f.lich) : NXDN_LICH_OPTION(r->last_lich);
         for (int h = 0; h < 2; h++) {
             const int16_t *half = &p[LICH_SYMS + SACCH_SYMS + h * 2 * VCH_SYMS];
             bool is_facch = false;
@@ -398,10 +470,13 @@ static bool frame_decode(const nxdn_rx *r, int32_t t0, int polarity, int32_t c, 
         }
     }
     *out = f;
-    // a frame: a traffic one whose SACCH or a FACCH1 CRC holds (the LICH's parity alone passes noise one time in two,
-    // and a control channel's had no check: idle noise taken for frames held the lock on it when a call began, its
-    // first frames then lost while the lock ran out, 2026-11-20)
-    return f.lich_ok && ((rf == 1) || (rf == 2)) && (f.sacch_ok || f.facch_ok);
+#ifdef NXDN_DEBUG
+    if (nxdn_debug_frame) {
+        nxdn_debug_frame(p, &f);
+    }
+#endif
+    // a frame: a traffic one whose SACCH or a FACCH1 CRC holds, or coasting during an active superframe call
+    return (lich_traffic && (f.sacch_ok || f.facch_ok)) || (can_coast && f.halves);
 }
 
 static void deliver(nxdn_rx *r, const nxdn_frame_t *f)
@@ -536,6 +611,13 @@ static void process(nxdn_rx *r)
             r->t0 = r->cand_t[pick];
             r->state = 1;
             r->unchecked = 0;
+            if (f.lich_ok) {
+                r->last_lich = (int8_t)f.lich;
+                r->coasted = 0;
+            } else {
+                r->last_lich = -1;
+                r->coasted = 0;
+            }
             deliver(r, &f);
             r->t0 += NXDN_FRAME_SYMS * r->period;
             continue;
@@ -573,10 +655,19 @@ static void process(nxdn_rx *r)
             nxdn_frame_t f;
             if (frame_decode(r, r->t0, r->polarity, bc, &f)) {
                 r->unchecked = 0;
+                int rf = NXDN_LICH_RF(f.lich);
+                if (f.lich_ok && ((rf == 1) || (rf == 2)) && (f.sacch_ok || f.facch_ok)) {
+                    r->last_lich = (int8_t)f.lich;
+                    r->coasted = 0;
+                } else if (r->last_lich >= 0) {
+                    r->coasted++;
+                }
             } else if (++r->unchecked >= MAX_UNCHECKED) { // an FSW, nothing in the frame checked: noise
                 r->state = 0;
                 r->hunt_t = r->t0 + NXDN_FRAME_SYMS * r->period;
                 r->hunt_first = -1;
+                r->last_lich = -1;
+                r->coasted = 0;
                 r->lost_sync++;
                 deliver(r, &f);
                 continue;
@@ -586,6 +677,8 @@ static void process(nxdn_rx *r)
             r->state = 0;
             r->hunt_t = r->t0;
             r->hunt_first = -1;
+            r->last_lich = -1;
+            r->coasted = 0;
             r->lost_sync++;
             continue;
         }

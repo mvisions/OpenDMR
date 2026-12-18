@@ -32,6 +32,8 @@
 #include <stdbool.h>
 #include "ui.h"
 #include "codeplug.h"
+#include "font.h"
+#include "widgets.h"
 
 // The VFO screen (docs/ui-design.md 5.2): the home screen in VFO mode
 extern const ui_screen_t vfo_screen;
@@ -40,9 +42,10 @@ extern const ui_screen_t vfo_screen;
 #define VFO_SCREEN_MENU_VFO     35
 #define VFO_SCREEN_MENU_CHANNEL 36
 
-// The step of a VFO or channel: index (vfo_flag5 >> 4) into the steps, in 10 Hz (VFO_FREQ_STEP_TABLE)
+// The step of a VFO or channel: index (vfo_flag5 >> 4) into the steps (VFO_FREQ_STEP_TABLE); USB and LSB their own
 #define VFO_SCREEN_STEPS 8
-extern const uint16_t vfo_screen_steps[VFO_SCREEN_STEPS];
+unsigned vfo_screen_step_of(const codeplug_channel_t *v); // in 10 Hz: 2.5 - 50 kHz, USB / LSB 0.1 - 10 kHz
+void vfo_screen_step_mode_changed(codeplug_channel_t *v, uint8_t old_mode); // to or from USB / LSB: the first step
 
 bool vfo_screen_is_home(void); // VFO mode (else channel mode)
 void vfo_screen_show(void);    // makes the VFO screen the home screen and shows it
@@ -51,9 +54,20 @@ void vfo_screen_leave(void);   // back to the channel screen as the home screen
 // The VFOs in RAM (0: A, 1: B), read from the codeplug at the first use; settings.current_vfo_number is the one in use
 int vfo_screen_current(void);
 codeplug_channel_t *vfo_screen_vfo(int vfo);
+// A VFO changed from outside the VFO screen (the command line's "set vfo="): written at power off
+void vfo_screen_mark_changed(int vfo);
 void vfo_screen_save(int vfo); // after a change from another screen: written to the codeplug at once
 void vfo_screen_set_power(uint8_t power); // Power To All (codeplug_set_all_power()): the VFOs in RAM take it
 int vfo_screen_scanning(void);    // 0 no scan, 1 scanning, 2 standing on a signal (the test interface)
 void vfo_screen_tone_scan(int type); // the quick menu: the receive tone scanned (0 all, 1 CTCSS, 2 DCS, 3 iDCS)
+// The dual watch: a frequency being typed drawn at x, y in font (false: none); typed
+bool vfo_screen_draw_entry(int32_t x, int32_t y, const font_t *font);
+bool vfo_screen_typing(void); // a frequency being typed
+unsigned vfo_screen_step(void); // the step of the VFO in use, 10 Hz units
+// The digits the step changes in a frequency drawn at x, y in style (freq_text.h; y the large font's line top): a ^
+// under each, rows high, its rows 1, 3, 5 ... pixels wide (green RX, red TX)
+void vfo_screen_draw_step_marks(int32_t x, int32_t y, const char *frequency, const freq_style_t *style, unsigned step,
+                                bool tx, int rows);
+bool vfo_screen_editing_tx(void); // the knob and the keys change the TX frequency (SK2 + UP / DOWN)
 
 #endif

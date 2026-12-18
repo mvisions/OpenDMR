@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""The test interface of the firmware over the programming cable (src/app/test_link.c): keys as the keypad gives them
-and the state as text, so a test needs no screenshots and no ELF symbols (any firmware with 'D' 'k' / 'D' 'q').
+"""The radio's test interface over the programming cable (src/app/cli.c, docs/cli.md): one text
+command, its text reply, so a test drives the radio and reads its state by words, without screenshots or the ELF.
 
     from radio import Radio
     r = Radio('COM22')
-    r.state()                      # {'screen': 'vfo', 'rx': '14410000', 'mode': 'FM', 'scan': 'off', ...}
+    r.command('set rx=43350000 tx=43350000 mode=P25 nac=293')   # 'ok', or RuntimeError('error: nac=...')
+    r.state()                      # {'screen': 'vfo', 'rx': '43350000', 'on_mode': 'P25 NAC 293', ...}
+    r.state('channel')             # one group: ui, channel, radio, aprs
     r.key('star')                  # a press and release; r.key('star', long=True); r.key('up', mod='sk1')
     r.ptt(True); ...; r.ptt(False)
     r.home()                       # back to the channel or VFO screen
     r.main_menu('Scan lockouts')   # the main menu, then that row (by its name as shown), opened
-    r.quick_menu('Scan lockout')   # the quick menu, on that row
+    r.edit('Lockout')              # the editing screen (menu key held), on that tile
     r.tune(144.1)                  # VFO: the receive frequency typed in, checked
     r.wait(lambda s: s['scan'] == 'on', 3)
 
-    py tools/debug/radio.py COM22 [state | key star | long star | ptt on | ptt off | gateway 222999 | via 2 | home]
+From the command line, any command as it is sent (exit status 1 on an error):
+    py tools/debug/radio.py COM22 state channel
+    py tools/debug/radio.py COM22 set mode=DMR cc=1
+    py tools/debug/radio.py COM23 ptt on
 """
 import struct
 import sys
@@ -21,89 +26,111 @@ import time
 
 import serial
 
-KEYS = ['green', '3', '2', '1', 'left', '6', '5', '4', 'right', '9', '8', '7', 'red', 'hash', '0', 'star', 'up',
-        'down', 'sk1', 'sk2', 'ptt']  # src/ui/ui.h UI_KEY_x
-MODIFIERS = {None: 0, 'sk1': 1, 'sk2': 2, 'sk1+sk2': 3}
-PRESS, LONG, REPEAT, RELEASE, CLICK, LONG_CLICK = range(6)
 HOME_SCREENS = ('vfo', 'channel')
 
 
 class Radio:
     def __init__(self, port, baud=115200):
-        self.port = serial.Serial(port, baud, timeout=0.5)
+        self.port = serial.Serial(port, baud, timeout=0.1)
         time.sleep(0.05)
 
     def close(self):
         self.port.close()
 
-    def _request(self, data, header):
+    # ---- the interface: 'D' 't', two length bytes, the line; the reply the same way
+    def request(self, line, wait=2.0):
+        """The reply's text, as it came ("ok", "error: WORD" or key=value lines)"""
+        data = line.encode('utf-8')
         for _ in range(3):
             self.port.reset_input_buffer()
-            self.port.write(data)
-            got = self.port.read(len(header))
-            if got == header:
-                return True
+            self.port.write(b'Dt' + struct.pack('>H', len(data)) + data)
+            buf = b''
+            end = time.time() + wait
+            while time.time() < end:
+                buf += self.port.read(max(1, self.port.in_waiting))
+                i = buf.find(b'Dt')
+                if i >= 0 and len(buf) - i >= 4:
+                    n = struct.unpack('>H', buf[i + 2:i + 4])[0]
+                    if len(buf) - i >= 4 + n:
+                        return buf[i + 4:i + 4 + n].decode('utf-8', 'replace')
             time.sleep(0.05)
-        raise RuntimeError('no answer to %r (a firmware without the test interface, locked, or busy?)' % data[:2])
+        raise RuntimeError('no answer to %r (a firmware without "D t", locked, or busy?)' % line)
+
+    def command(self, line):
+        """A command that answers "ok": RuntimeError with the radio's error otherwise"""
+        reply = self.request(line).strip()
+        if reply != 'ok':
+            raise RuntimeError('%s: %s' % (line, reply))
+        return reply
 
     # ---- keys
-
-    def event(self, key, kind, mod=None):
-        self._request(b'Dk' + bytes([KEYS.index(key), kind, MODIFIERS[mod]]), b'Dk')
-        self.port.read(1)
-
     def key(self, name, long=False, mod=None, settle=0.15):
         """A press and release ('star', 'up' ...), held long with long=True, SK1 / SK2 held with mod='sk1'"""
-        self.event(name, LONG_CLICK if long else CLICK, mod)
+        self.command('key %s%s%s' % (mod + '+' if mod else '', name, ' long' if long else ''))
         time.sleep(settle)
 
     def keys(self, *names, settle=0.12):
         for n in names:
             self.key(n, settle=settle)
 
-    def notice(self, line1, line2=0xFFFF, kind=0, ms=3000):
-        """A notice bubble (ui_notify()): text ids (src/ui/text/text.h order), kind 0 info, 1 tx, 2 ok, 3 error"""
-        steps = min(ms // 100, 0xFFFF)
-        self._request(b'Dn' + bytes([line1 >> 8, line1 & 0xFF, line2 >> 8, line2 & 0xFF, kind, steps >> 8, steps & 0xFF]),
-                      b'Dn')
-        self.port.read(1)
+    def knob(self, steps, settle=0.15):
+        """The knob turned steps (+ clockwise)"""
+        self.command('knob %d' % steps)
+        time.sleep(settle)
 
     def ptt(self, on):
-        self.event('ptt', PRESS if on else RELEASE)
+        self.command('ptt on' if on else 'ptt off')
 
+    def set(self, **values):
+        """The VFO or channel shown: r.set(rx=43350000, mode='P25', nac='293')"""
+        return self.command('set ' + ' '.join('%s=%s' % kv for kv in values.items()))
+
+    def notice(self, line1, line2=None, kind='info', seconds=3):
+        """A notice bubble: text ids (src/ui/text/text.h order), kind info / tx / ok / error / mail / lock"""
+        self.command('notice %d %d %s %d' % (line1, 0xFFFF if line2 is None else line2, kind, seconds))
+
+    def redraw(self):
+        self.command('redraw')
+
+    # ---- APRS, text messages, data
     def set_aprs_gateway(self, dmr_id):
         """Store the APRS-over-DMR gateway (24 bit DMR ID) in the firmware's own flash block, without the CPS"""
-        if not 0 < dmr_id <= 0xFFFFFF:
-            raise ValueError('DMR ID must be in 1..0xFFFFFF')
-        self._request(b'Dg' + bytes([(dmr_id >> 16) & 0xFF, (dmr_id >> 8) & 0xFF, dmr_id & 0xFF]), b'Dg')
-        self.port.read(1)
+        self.command('aprs gateway %d' % dmr_id)
         return dmr_id
 
     def set_aprs_via(self, via):
-        """Choose where APRS positions are sent: 0 AFSK, 1 DMR, 2 both"""
-        if via not in (0, 1, 2):
-            raise ValueError('via must be 0 (AFSK), 1 (DMR) or 2 (both)')
-        self._request(b'Dw' + bytes([via]), b'Dw')
-        self.port.read(1)
+        """Where APRS positions are sent: 0 / 'afsk', 1 / 'dmr', 2 / 'both'"""
+        self.command('aprs via %s' % (('afsk', 'dmr', 'both')[via] if isinstance(via, int) else via))
         return via
 
+    def _accepted(self, line):
+        return self.request(line).strip() == 'ok'
+
     def beacon(self, frequency=0):
-        """A test APRS beacon (400 bits of flags) through the radio task, on the channel (0) or on frequency (10 Hz
-        units); True: accepted"""
-        self._request(b'Da' + frequency.to_bytes(4, 'big'), b'Da')
-        return self.port.read(1) == b'\x01'
+        """A test APRS beacon (400 bits of flags) on the channel (0) or on frequency (10 Hz); True: accepted"""
+        return self._accepted('aprs beacon %d' % frequency)
+
+    def dmr_position(self):
+        """An APRS-over-DMR position report on the channel now; True: accepted"""
+        return self._accepted('aprs position')
+
+    def sms_format(self, fmt):
+        """The DMR text messages' format: 0 Hytera, 1 Motorola, 2 DMR; True: set"""
+        return self._accepted('sms format %d' % fmt)
+
+    def sms(self, dst, text, group=False):
+        """A text message on the channel now (DMR: to the radio / talk group dst); True: accepted"""
+        return self._accepted('sms send %d %s %s' % (dst, 'group' if group else 'private', text))
 
     def data(self, ms, fail=False):
         """A test data burst through the radio task (no DMR engine, no RF): sent for ms, or failing; True: accepted"""
-        self._request(b'Dd' + bytes([(ms >> 8) & 0xFF, ms & 0xFF, 1 if fail else 0]), b'Dd')
-        return self.port.read(1) == b'\x01'
+        return self._accepted('data %d%s' % (ms, ' fail' if fail else ''))
 
     # ---- the state
-
-    def state(self):
-        self._request(b'Dq', b'Dq')
-        n = struct.unpack('>H', self.port.read(2))[0]
-        text = self.port.read(n).decode('utf-8', 'replace')
+    def state(self, group=''):
+        text = self.request(('state ' + group).strip())
+        if text.startswith('error'):
+            raise RuntimeError(text.strip())
         return dict(line.split('=', 1) for line in text.splitlines() if '=' in line)
 
     def wait(self, condition, timeout=3.0, every=0.05):
@@ -121,24 +148,31 @@ class Radio:
 
     def home(self):
         """The channel or VFO screen (the back key held: home)"""
-        if self.state()['screen'] not in HOME_SCREENS:
+        if self.state('ui')['screen'] not in HOME_SCREENS:
             self.key('red', long=True)
         return self.wait(lambda s: s['screen'] in HOME_SCREENS)
 
+    def mode(self, which):
+        """The home screen in 'channel' or 'vfo' mode, as the short red key switches it (saved with the settings)"""
+        self.home()
+        if self.state('ui')['home'] != which:
+            self.key('red')
+        return self.wait(lambda s: s['home'] == which)
+
     def row(self, name, timeout=3.0):
         """In the list on top, the selection moved to the row of that name (as shown, its language)"""
-        s = self.state()
+        s = self.state('ui')
         for _ in range(int(s.get('count', '0') or 0) + 1):
             if s.get('row') == name:
                 return s
             self.key('down', settle=0.05)
-            s = self.state()
+            s = self.state('ui')
         raise RuntimeError('no row %r in %s' % (name, s.get('title')))
 
     def main_menu(self, *rows):
         """The main menu, then each row by name opened in turn: main_menu('Options', 'Display options')"""
         self.home()
-        self.key('green', long=True)
+        self.key('green')
         s = self.wait(lambda s: s['screen'] == 'list')
         for name in rows:
             title = s.get('title')
@@ -147,15 +181,24 @@ class Radio:
             s = self.wait(lambda s: s.get('title') != title or s['screen'] != 'list')
         return s
 
-    def quick_menu(self, row=None):
-        """The quick menu of the home screen, on that row if given"""
+    def edit(self, tile=None):
+        """The editing screen of the home screen (the menu key held), on that tile if given (its name as shown;
+        'RX' / 'TX' the frequency cards). The right key walks the tiles in reading order (down keeps the column)"""
         self.home()
-        self.key('green')
-        s = self.wait(lambda s: s['screen'] == 'quick_menu')
-        return self.row(row) if row else s
+        self.key('green', long=True)
+        s = self.wait(lambda s: s['screen'] == 'channel_grid')
+        if not tile:
+            return s
+        for _ in range(int(s.get('count', '0') or 0) + 1):
+            if (s.get('row') == tile) or ((tile in ('RX', 'TX')) and s.get('row', '').startswith(tile)):
+                return s
+            self.key('right')  # a shorter settle loses moves
+            s = self.state('ui')
+        raise RuntimeError('no tile %r on the editing screen' % tile)
 
     def tune(self, mhz, attempts=3):
-        """VFO: the receive frequency typed in, all its digits, again if it did not take (10 Hz units in the state)"""
+        """VFO: the receive frequency typed in, all its digits, again if it did not take (10 Hz units in the state);
+        r.set(rx=..., tx=...) sets it without the keys"""
         units = int(round(mhz * 100000))
         self.home()
         for _ in range(attempts):
@@ -170,21 +213,11 @@ class Radio:
 
 def main():
     sys.stdout.reconfigure(encoding='utf-8')  # channel names in Chinese
-    r = Radio(sys.argv[1])
-    args = sys.argv[2:] or ['state']
-    if args[0] == 'state':
-        for k, v in r.state().items():
-            print('%s=%s' % (k, v))
-    elif args[0] in ('key', 'long'):
-        r.key(args[1], long=(args[0] == 'long'))
-    elif args[0] == 'ptt':
-        r.ptt(args[1] == 'on')
-    elif args[0] == 'gateway':
-        print('aprs_gateway=%d' % r.set_aprs_gateway(int(args[1], 0)))
-    elif args[0] == 'via':
-        print('aprs_via=%d' % r.set_aprs_via(int(args[1], 0)))
-    elif args[0] == 'home':
-        print(r.home())
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    reply = Radio(sys.argv[1]).request(' '.join(sys.argv[2:]) or 'state')
+    print(reply.rstrip())
+    sys.exit(1 if reply.startswith('error') else 0)
 
 
 if __name__ == '__main__':

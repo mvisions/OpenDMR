@@ -66,12 +66,14 @@
 #include "m17_demod.h"
 #include "m17_radio.h"
 #include "ui.h"
+#include "last_heard.h"
 #include "voice_play.h"
 #include "afrx.h"
+#include "sms.h"
 
 #define PCM_FRAMES    16   // 320 ms of decoded voice
-#define PLAY_START    2    // frames queued before the playback starts (they come two at a time every 40 ms, with a
-#define PLAY_START_MS 25   // jitter of the recording's 16 ms quarters): the first stream frame's, kept this long
+#define PLAY_START    2    // frames queued before the playback starts (they come two at a time every 40 ms, the
+#define PLAY_START_MS 10   // recording read every 1 ms): the first stream frame's, kept this long (the frames' jitter)
 #define CALL_TIMEOUT  400  // ms without a stream frame: the call ended
 #ifdef M17_HARD_VITERBI    // the hard decision build (comparisons): as before
 #define VOICE_METRIC  24
@@ -138,8 +140,21 @@ static volatile bool heard;
 
 /* ---- the call ---- */
 
+static struct { // what the last heard list has of this call (nxdn_radio.c: the same)
+    char src[10];
+    char dst[10];
+} listed;
+
 static void call_publish(void)
 {
+    if (!call.active) {
+        listed.src[0] = '\0'; // a new call of the same caller: to the top again
+    } else if (call.src[0] && (strcmp(call.src, listed.src) || strcmp(call.dst, listed.dst))) {
+        last_heard_add_callsign(LAST_HEARD_TS_M17, call.src, call.dst);
+        memcpy(listed.src, call.src, sizeof(listed.src));
+        memcpy(listed.dst, call.dst, sizeof(listed.dst));
+    }
+
     ui_event_t ev = {.type = UI_EVENT_DATA, .what = UI_DATA_SIGNAL};
 
     ui_post(&ev);
@@ -228,6 +243,24 @@ static void log_stream(void)
     m17_stream_log_n++;
 }
 
+// a packet received (its LSF in rx.lsf): a text message to us or to all into the messages (sms.c)
+static void packet(void)
+{
+    char src[10], dst[10], own[16];
+    m17_address(rx.lsf + 6, src);
+    m17_address(rx.lsf, dst);
+    codeplug_get_radio_name(own);
+    own[9] = 0;
+    m17_radio_stats.packets++;
+    if ((rx.packet_len < 2) || (rx.packet[0] != M17_PACKET_SMS) || (rx.packet[rx.packet_len - 1] != 0)) {
+        return; // not a text (or not NUL terminated)
+    }
+    if (strcmp(dst, "ALL") && strcasecmp(dst, own)) {
+        return; // to another station
+    }
+    sms_m17_text(src, dst, (const char *)&rx.packet[1]);
+}
+
 static void on_dibit(void *ctx, int d)
 {
     (void)ctx;
@@ -242,6 +275,10 @@ static void on_dibit(void *ctx, int d)
     switch (m17_rx_symbol(&rx, (int8_t)d)) {
     case M17_RX_LSF:
         m17_radio_stats.lsfs++;
+        if (rx.packet_mode) { // a packet follows: no call, no voice
+            rx.lsf_valid = false;
+            break;
+        }
         p25_ev_log(40, 0); // the delay log (p25_radio.c): an LSF received
         call_begin();
         last_frame = xTaskGetTickCount();
@@ -272,6 +309,9 @@ static void on_dibit(void *ctx, int d)
             call_end();
         }
         break;
+    case M17_RX_PACKET:
+        packet();
+        break;
     case M17_RX_EOT:
         m17_radio_stats.eots++;
         if (call.active) {
@@ -295,12 +335,13 @@ static void play_tap(const int16_t *x, int n)
 }
 
 static const voice_play_cfg_t play_cfg = {
-    .frames = mem.rx.pcm,
+    .frames = &mem.rx.pcm[0][0],
     .count = PCM_FRAMES,
     .start = PLAY_START,
     .start_ms = PLAY_START_MS,
     .underruns = &m17_radio_stats.underruns,
     .tap = play_tap,
+    .agc = true,
 };
 
 /* ---- transmit ---- */
@@ -432,6 +473,67 @@ static void transmit(void)
     m17_raw_hold = 1; // the mic's samples kept for the cable until m17_raw_rearm
 }
 
+/* ---- a text message (packet mode) ----
+   As the voice, through the afrx task (afrx_data(): the recording and the playback off meanwhile): the preamble, the
+   LSF of packet TYPE, the packet's frames (18 at most: they and the rest fit the FIFO, keyed once all are in), the
+   EoT. */
+
+static const afrx_ops_t ops;
+static uint8_t pkt[M17_PACKET_MAX];
+static int pkt_len;
+static char pkt_dst[10];
+static volatile bool pkt_pending, pkt_failed;
+
+static void data(void)
+{
+    afrx_fifo_prepare(m17_tx_dev);
+    char src[16];
+    codeplug_get_radio_name(src);
+    src[9] = 0;
+    m17_lsf_make_packet(tx_lsf, pkt_dst, src, tx_can);
+    m17_tx_preamble(tx_dibits);
+    p25_phy_tx_put(tx_dibits, M17_FRAME_DIBITS);
+    m17_tx_lsf(tx_lsf, tx_dibits);
+    p25_phy_tx_put(tx_dibits, M17_FRAME_DIBITS);
+    for (int f = 0; m17_tx_packet_frame(pkt, pkt_len, f, tx_dibits); f++) {
+        p25_phy_tx_put(tx_dibits, M17_FRAME_DIBITS);
+    }
+    m17_tx_eot(tx_dibits);
+    p25_phy_tx_put(tx_dibits, M17_FRAME_DIBITS);
+    bool started = afrx_fifo_key(m17_tx_low_power != 0);
+    afrx_fifo_finish(started);
+    pkt_failed = !started;
+    pkt_pending = false;
+}
+
+bool m17_radio_send_sms(const char *dst, const char *text)
+{
+    if (pkt_pending || !afrx_running(&ops)) {
+        return false;
+    }
+    int n = m17_packet_sms(text, pkt, (int)sizeof(pkt));
+    if ((n == 0) || (n > 18 * 25)) {
+        return false;
+    }
+    pkt_len = n;
+    strncpy(pkt_dst, dst ? dst : "", sizeof(pkt_dst) - 1);
+    pkt_dst[sizeof(pkt_dst) - 1] = 0;
+    pkt_failed = false;
+    pkt_pending = true;
+    afrx_data();
+    return true;
+}
+
+bool m17_radio_sms_busy(void)
+{
+    return pkt_pending;
+}
+
+bool m17_radio_sms_failed(void)
+{
+    return pkt_failed;
+}
+
 void m17_radio_set_can(uint8_t can)
 {
     tx_can = can & 0x0F;
@@ -483,6 +585,7 @@ static void end_call(void)
 
 static const afrx_ops_t ops = {
     .bw = AFREC_BW_FLAT, // no band-pass, no de-emphasis
+    .read_parts = true,
     .overlay = OVERLAY_M17,
     .play = &play_cfg,
     .rx_init = receive_init,
@@ -490,6 +593,7 @@ static const afrx_ops_t ops = {
     .poll = poll,
     .end_call = end_call,
     .transmit = transmit,
+    .data = data,
     .stats = {
         .halves = &m17_radio_stats.halves,
         .busy_us_max = &m17_radio_stats.busy_us_max,
@@ -509,6 +613,10 @@ void m17_radio_stop(void)
         return;
     }
     afrx_stop();
+    if (pkt_pending) { // asked, not sent: failed (as dmr_soft_stop()), set before busy ends (sms.c reads both)
+        pkt_failed = true;
+        pkt_pending = false;
+    }
     call.active = false;
     call_publish();
 }

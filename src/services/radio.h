@@ -47,9 +47,13 @@ void radio_start(void); // the radio task
 // The channel to receive and transmit on (copied); the same channel again changes nothing. NULL: none (muted)
 void radio_set_channel(const codeplug_channel_t *channel);
 bool radio_get_channel(codeplug_channel_t *channel); // the channel given; false: none
+void radio_retune(void); // the channel tuned again (a new frequency correction, freq_cal.h)
 uint32_t radio_rx_frequency(void);                   // 0: no channel
-bool radio_channel_is_dmr(void);
 int radio_band_of(uint32_t frequency); // the band of the settings' squelch defaults: 0 VHF, 1 220 MHz, 2 UHF
+// P25 trunk following: on a P25 control channel (codeplug_channel_p25_trunk()), not scanning (the dual watch may).
+// Retunes are applied by the radio task.
+bool radio_p25_follow_allowed(void);
+bool radio_p25_follow_frequency(uint32_t frequency);
 
 /* Transmitting with the PTT */
 
@@ -59,11 +63,15 @@ typedef enum {
     RADIO_TX_RX_ONLY,
     RADIO_TX_RX_MODE,     // AM, USB, LSB: receive only
     RADIO_TX_OUT_OF_BAND, // not a frequency of the radio, or out of the band limits of the settings
+    RADIO_TX_RF_NO_LOCK,  // the FD6818's synthesizer didn't lock at power on (trx_locked()): no transmitting
+    RADIO_TX_NO_CALLSIGN, // M17, YSF, D-STAR: the radio name, sent as the callsign, has no letter or digit
 } radio_tx_check_t;
 
 radio_tx_check_t radio_tx_check(void); // can the channel given transmit (the transmit screen shows why not)
 // The PTT's level: transmitting while it is on, if the channel can (the radio checks it, and refuses otherwise)
 void radio_transmit(bool on);
+struct ssb_tx_test;
+bool radio_ssb_test(const struct ssb_tx_test *test); // ssb_tx.h: an FM transmission goes on as SSB; NULL: back to FM
 void radio_transmit_plain(void); // FM without the start / end tones and MDC1200 (DTMF); radio_transmit(false) ends
 // FM transmitting: a tone (1750 Hz) or DTMF instead of the mic; 0, 0: the mic again
 void radio_tx_signal(uint16_t hz1, uint16_t hz2);
@@ -93,6 +101,15 @@ radio_result_t radio_result(radio_request_t request);
 // can't transmit on, or with a frame still in progress. The bits stay in use until the result isn't RADIO_PENDING.
 radio_request_t radio_aprs_send(const uint8_t *bits, uint16_t bit_count, bool baud300, uint32_t frequency);
 
+// The APRS receiver (#366, aprs_radio.c) runs on an FM channel whose APRS configuration beacons on the channel itself
+// (its frequency 0 or the channel's receive frequency), and on any FM channel while asked here: who
+// RADIO_APRS_RX_CABLE (the cable's "aprs rx on", in RAM), RADIO_APRS_RX_SATELLITE (the satellite screen: a
+// configuration named as the satellite). Not while transmitting or scanning. The speaker gets the audio through the
+// baseband meanwhile.
+#define RADIO_APRS_RX_CABLE     0x01
+#define RADIO_APRS_RX_SATELLITE 0x02
+void radio_aprs_receive(uint8_t who, bool on);
+
 // A data burst on the DMR channel (APRS over DMR: an LRRP report). The caller's functions drive the DMR engine; the
 // radio calls them in its task, after a free channel (up to 2 s), with the power, the red LED and the transmitting
 // state set. The PTT pressed during the burst waits for it.
@@ -119,12 +136,45 @@ uint8_t radio_signal(void);    // RSSI, averaged for showing (dBm = value - 177 
 int radio_signal_dbm(void);
 uint8_t radio_signal_raw(void); // the last reading (the RSSI screen)
 uint8_t radio_noise(void);      // the last noise reading (the RSSI screen)
+// The monitor (#313): an analog channel's squelch held open, CTCSS / DCS not checked, while the radio is on this
+// channel's RX frequency and mode (the dual watch then stays on that path: it is always heard). Off (NULL) by itself
+// when another frequency or mode is asked for (radio_set_channel()), at the PTT, or when a scan starts
+void radio_monitor(const codeplug_channel_t *channel);
+bool radio_monitoring(void);
+bool radio_monitoring_channel(const codeplug_channel_t *channel); // on, for this channel's frequency and mode
 
 /* Scanning (scan.c, the dual watch) */
 
 void radio_set_scanning(bool on); // scanning: no receive beeps, no beacons or bursts, fast readings on DMR
 bool radio_is_scanning(void);
+// The scan is the dual watch's: P25 trunk following allowed in it (radio_p25_follow_allowed())
+void radio_set_dual_watch(bool on);
+// The dual watch stays on the path it is on (a signal there, the hang after it): the APRS receiver may start (#541)
+void radio_set_dual_watch_held(bool held);
 // Scanning a digital channel: the strongest reading since the last retune settled, and how many (0: none yet)
 uint8_t radio_scan_peak(uint16_t *samples);
+
+// The sweep (radio_sweep.c, #576): on an analog channel (the screen sets one: an FM copy) the receiver steps over count
+// points from first, step apart (10 Hz), settle_ms on each, round and round from point from, the way of direction;
+// each point's signal reading (the raw RSSI, as radio_signal_raw()) into bins (the strongest in each, this pass).
+// trigger: a point over the floor and not under threshold_dbm (0: none) stops it there (radio_sweep_found()). stop:
+// back on the channel's frequency
+#define RADIO_SWEEP_MAX 160
+typedef struct {
+    uint32_t first;
+    uint32_t step;
+    uint32_t count;
+    uint16_t bins; // 2 .. RADIO_SWEEP_MAX
+    uint8_t settle_ms;
+    int8_t direction; // 1 up, -1 down
+    bool trigger;
+    int16_t threshold_dbm;
+} radio_sweep_t;
+bool radio_sweep_start(const radio_sweep_t *sweep, uint32_t from); // the same row again: its readings kept
+void radio_sweep_stop(void);
+uint32_t radio_sweep_read(uint8_t *out, uint16_t count); // the bins; returns the passes done
+bool radio_sweep_found(uint32_t *frequency);             // once: the trigger stopped it at frequency
+uint32_t radio_sweep_position(void);                     // the frequency tuned now
+uint32_t radio_sweep_peak(uint16_t bin); // where a bin's reading was (its strongest point); 0: none yet
 
 #endif

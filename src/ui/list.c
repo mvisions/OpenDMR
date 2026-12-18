@@ -31,7 +31,8 @@
  * and the position, seven rows from the first item to the last, the selected one in the middle while the list scrolls
  * (UP / DOWN wrap from the last to the first), the soft keys. UP / DOWN move (held: repeat), LEFT / RIGHT change
  * the value of a settings item (as the OpenGD77 menus), so does the rotary (it never moves), the left key selects,
- * the right key goes back (held: home). Leaving the list saves the settings when an item changed them.
+ * the right key goes back (held: home). A change takes effect at once (no OK / Cancel); leaving the list saves
+ * the settings when an item changed them.
  */
 
 #include <stdio.h>
@@ -42,6 +43,7 @@
 #include "custom_data.h"
 #include "power.h"
 #include "text.h"
+#include "systime.h"
 #include <string.h>
 
 #define VALUE_SIZE     24
@@ -58,9 +60,9 @@ bool (*ui_list_quick_pick)(const ui_event_t *ev, const ui_pick_list_t *pick, int
 void ui_list_open_item(const ui_item_t *item)
 {
     if (item->type == UI_ITEM_LIST) {
-        ui_push(&list_screen, (void *)item->target);
+        ui_push_titled(&list_screen, (void *)item->target, item->icon);
     } else if (item->target) {
-        ui_push((const ui_screen_t *)item->target, item->arg);
+        ui_push_titled((const ui_screen_t *)item->target, item->arg, item->icon);
     } else {
         ui_push(&not_yet_screen, (void *)(uintptr_t)item->label);
     }
@@ -125,7 +127,28 @@ static bool bit_is_on(const ui_bit_t *bit)
     return ((*bit->word & bit->mask) != 0) != bit->inverted;
 }
 
-// LEFT (-1) / RIGHT (+1) on an item; true: it changed something to show
+static const char *format_value(const ui_item_t *item, char *buffer, size_t size);
+
+// A bool variable (a switch, list_view.c): a bit, a choice of Off and On, a custom item saying so
+static bool item_is_bool(const ui_item_t *item)
+{
+    const ui_choice_t *choice = item->target;
+
+    if (item->type == UI_ITEM_CUSTOM) {
+        return ((const ui_custom_t *)item->target)->is_bool;
+    }
+    return (item->type == UI_ITEM_BIT) || ((item->type == UI_ITEM_CHOICE) && (choice->count == 2) &&
+                                           (choice->options[0] == TEXT_OFF) && (choice->options[1] == TEXT_ON));
+}
+
+// Changed with LEFT / RIGHT (the arrows on the selected one): a choice, a number, a custom value with change()
+static bool item_adjustable(const ui_item_t *item)
+{
+    return (item->type == UI_ITEM_CHOICE) || (item->type == UI_ITEM_NUMBER) ||
+           ((item->type == UI_ITEM_CUSTOM) && ((const ui_custom_t *)item->target)->change);
+}
+
+// LEFT (-1) / RIGHT (+1) on an item, in effect at once; true: it changed something to show
 static bool change_value(const ui_item_t *item, int direction, uint8_t modifiers)
 {
     switch (item->type) {
@@ -220,8 +243,7 @@ static const char *format_value(const ui_item_t *item, char *buffer, size_t size
    Always kept while the radio is on; over a restart only with the option (general options, off by default): then in
    a custom data block of the codeplug, written at the power off when one moved (no flash write while using them) */
 
-#define PLACES_MAX       32
-#define PLACES_DATA_TYPE 0x4D454E55 // "MENU"
+#define PLACES_MAX 32
 
 typedef struct {
     uint16_t id; // 0: free
@@ -243,13 +265,13 @@ static void places_save(void)
 {
     if (places_changed) {
         places_changed = false;
-        (void)custom_data_write(PLACES_DATA_TYPE, (const uint8_t *)&block, sizeof(block));
+        (void)custom_data_write(CUSTOM_DATA_TYPE_MENU_PLACES, (const uint8_t *)&block, sizeof(block));
     }
 }
 
 void ui_list_places_load(void)
 {
-    if (!custom_data_read(PLACES_DATA_TYPE, (uint8_t *)&block, sizeof(block)) || (block.kept != 1)) {
+    if (!custom_data_read(CUSTOM_DATA_TYPE_MENU_PLACES, (uint8_t *)&block, sizeof(block)) || (block.kept != 1)) {
         memset(&block, 0, sizeof(block)); // not kept: the menus start at their first item
     }
     power_off_save_register(places_save);
@@ -333,10 +355,22 @@ static void leave(void)
 }
 
 // What all the lists do: UP / DOWN move (wrapping; on the first item its own key beep, as
-// menuSystemCheckForFirstEntryAudible()), the right key goes back (held: home); true: moved
+// menuSystemCheckForFirstEntryAudible()), digits jump to the row of that number (list_digit_jump()), the right key
+// goes back (held: home); true: moved
 static bool navigate(const ui_event_t *ev, int32_t *selected, int count)
 {
     int step = 0;
+    int digit = ui_key_digit(ev->key);
+
+    if ((ev->type == UI_EVENT_KEY_PRESS) && (digit >= 0) && !ev->modifiers && selected) {
+        int index = list_digit_jump(digit, count);
+
+        if (index >= 0) {
+            *selected = index;
+            return true;
+        }
+        return false;
+    }
 
     if (((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_REPEAT)) && (count > 0)) {
         step = (ev->key == UI_KEY_DOWN) ? 1 : ((ev->key == UI_KEY_UP) ? -1 : 0);
@@ -354,6 +388,26 @@ static bool navigate(const ui_event_t *ev, int32_t *selected, int count)
         return true;
     }
     return false;
+}
+
+uint8_t list_row_number(int index)
+{
+    return (index < LIST_NUMBER_MAX) ? (uint8_t)(index + 1) : 0;
+}
+
+#define DIGITS_WITHIN_MS 500 // a digit this soon after the one before: the number's next digit
+
+int list_digit_jump(int digit, int count)
+{
+    static int typed;
+    static uint32_t typed_ms;
+    uint32_t now = systime_get_ms();
+    int more = (typed * 10) + digit;
+
+    // the next digit of the number typed while it is still a row; else a number of its own
+    typed = (((now - typed_ms) < DIGITS_WITHIN_MS) && (typed > 0) && (more <= count)) ? more : digit;
+    typed_ms = now;
+    return ((typed > 0) && (typed <= count)) ? (typed - 1) : -1;
 }
 
 int list_row_index(int row, int32_t selected, int count)
@@ -378,7 +432,7 @@ static void draw_title(text_id_t title, int32_t selected, int count)
     char position[24];
 
     snprintf(position, sizeof(position), "%d/%d", (int)(selected + 1), count);
-    list_view_draw_title(text(title), (count > 0) ? position : NULL);
+    bars_draw_title(text(title), (count > 0) ? position : NULL);
 }
 
 static bool handle(const ui_event_t *ev)
@@ -440,15 +494,24 @@ static void draw(void)
             .name = text(l->items[index].label),
             .value = format_value(&l->items[index], value, sizeof(value)),
             .selected = (index == selected),
+            .adjustable = item_adjustable(&l->items[index]),
+            .is_bool = item_is_bool(&l->items[index]),
+            .number = list_row_number(index),
         };
 
         list_view_draw_row(row, &data);
     }
 
-    // "Select" only where the left key does something (select_item()): not on a value
-    bottom_bar_draw_soft_keys(((selected < l->count) && item_selectable(&l->items[selected])) ? text(TEXT_UI_SELECT)
-                                                                                             : NULL,
-                              text(TEXT_UI_BACK));
+    // as the keys sit: on the left the menu key where it does something (select_item()), on a value the knob in its
+    // place (the menu key does nothing there), the arrows in the middle, the back key always on the right
+    bool value = (selected < l->count) && item_adjustable(&l->items[selected]);
+    bool opens = (selected < l->count) && item_selectable(&l->items[selected]);
+    bars_hint_t left = {value ? BARS_KEY_KNOB : BARS_KEY_MENU,
+                        value ? text(TEXT_UI_CHANGE) : (opens ? text(TEXT_UI_SELECT) : NULL)};
+    bars_hint_t arrows = {BARS_KEY_ARROWS, text(TEXT_UI_MOVE)};
+    bars_hint_t back = {BARS_KEY_BACK, text(TEXT_UI_BACK)};
+
+    bars_draw_hints(&left, &arrows, &back);
 }
 
 const ui_screen_t list_screen = {
@@ -518,6 +581,7 @@ static void pick_draw(void)
             .name = name,
             .value = (value[0] ? value : NULL),
             .selected = (index == selected),
+            .number = list_row_number(index),
         };
 
         list_view_draw_row(row, &data);
@@ -528,7 +592,11 @@ static void pick_draw(void)
 
         list_view_draw_row(0, &empty);
     }
-    bottom_bar_draw_soft_keys((count > 0) ? text(p->action ? p->action : TEXT_UI_SELECT) : NULL, text(TEXT_UI_BACK));
+    bars_hint_t arrows = {BARS_KEY_ARROWS, (count > 0) ? text(TEXT_UI_MOVE) : NULL};
+    bars_hint_t pick = {BARS_KEY_MENU, (count > 0) ? text(p->action ? p->action : TEXT_UI_SELECT) : NULL};
+    bars_hint_t back = {BARS_KEY_BACK, text(TEXT_UI_BACK)};
+
+    bars_draw_hints(&pick, &arrows, &back);
 }
 
 const ui_screen_t pick_list_screen = {
@@ -551,9 +619,9 @@ static bool not_yet_handle(const ui_event_t *ev)
 
 static void not_yet_draw(void)
 {
-    list_view_draw_title(text((text_id_t)(uintptr_t)ui_arg()), NULL);
+    bars_draw_title(text((text_id_t)(uintptr_t)ui_arg()), NULL);
     list_view_draw_text(text(TEXT_NOT_YET), NULL, THEME_COLOUR_TEXT_LABEL);
-    bottom_bar_draw_soft_keys(NULL, text(TEXT_UI_BACK));
+    bars_draw_keys(NULL, text(TEXT_UI_BACK));
 }
 
 const ui_screen_t not_yet_screen = {
@@ -561,7 +629,7 @@ const ui_screen_t not_yet_screen = {
     .draw = not_yet_draw,
 };
 
-// The list or pick list on top, as lines for the test interface (app/test_link.c): its title, the selected row, the
+// The list or pick list on top, as lines for the command line (app/cli.c): its title, the selected row, the
 // rows, the row's name and value. false: another screen on top
 bool ui_list_describe(char *out, size_t size)
 {

@@ -51,10 +51,9 @@
 #include "voice_play.h"
 
 #define SOUND_TASK_PRIORITY 3
-#define LOW_BATTERY_MS      (5 * 60 * 1000) // LOW_BATTERY_INTERVAL: the low battery beep again after this
+#define LOW_BATTERY_MS      (2 * 60 * 1000) // LOW_BATTERY_INTERVAL: the low battery beep again after this
 #define CHECK_MS            1000 // the idle task looks at the battery this often
 
-#define CUSTOM_DATA_TYPE_BEEP 2   // the boot melody of the codeplug: (note, length) byte pairs, ended by a 0 length
 #define BOOT_NOTES_MAX        255 // soundCreateSong()
 #define BOOT_NOTE_MS          27  // a length unit
 
@@ -66,9 +65,12 @@ const int16_t SOUND_KEY[] = {600, 60, -1, -1};
 const int16_t SOUND_KEY_LONG[] = {880, 60, -1, -1};
 const int16_t SOUND_KEY_FIRST_ITEM[] = {800, 100, -1, -1};
 const int16_t SOUND_ACK[] = {440, 120, 660, 120, 880, 120, -1, -1};
+const int16_t SOUND_SMS[] = {1047, 70, 0, 50, 1319, 70, 0, 50, 1568, 110, -1, -1};
 const int16_t SOUND_NACK[] = {494, 120, 466, 120, -1, -1};
 const int16_t SOUND_ERROR[] = {440, 30, 0, 30, 440, 30, 0, 30, 440, 30, -1, -1};
 const int16_t SOUND_TX_TIMEOUT[] = {440, 60, 494, 60, 440, 60, 494, 60, 440, 60, 494, 60, 440, 60, 494, 60, -1, -1};
+// the time-out timer warning: a short, bright beep once a second in the last seconds of a transmission
+const int16_t SOUND_TOT_WARN[] = {1000, 90, -1, -1};
 const int16_t SOUND_LOW_BATTERY[] = {440, 200, 415, 200, 392, 200, -1, -1};
 const int16_t SOUND_APO_TRIGGERED[] = {440, 100, 392, 100, 440, 100, 392, 100, 440, 100, 392, 100, -1, -1};
 const int16_t SOUND_RX_BEGIN[] = {1397, 60, -1, -1};
@@ -79,8 +81,6 @@ const int16_t SOUND_DMR_TX_START[] = {800, 50, -1, -1};
 const int16_t SOUND_DMR_TX_STOP[] = {500, 50, -1, -1};
 const int16_t SOUND_1750[] = {1750, 10000, -1, -1};
 static int16_t dtmf_melody[] = {0, 10000, -1, -1}; // sound_play_dtmf(): the low tone here, the high one aside
-
-#define SOUND_TX_TONES_DATA_TYPE 0x44540001 // a custom data block of this firmware ("DT", 1)
 
 // The patterns of the FM transmit tones
 static const int16_t TX_TONE_BEEP[] = {1000, 120, -1, -1};
@@ -344,7 +344,7 @@ void sound_start(void)
 {
     sound_tx_tones_t stored;
 
-    if (custom_data_read(SOUND_TX_TONES_DATA_TYPE, (uint8_t *)&stored, sizeof(stored))) {
+    if (custom_data_read(CUSTOM_DATA_TYPE_TX_TONES, (uint8_t *)&stored, sizeof(stored))) {
         sound_tx_tones = stored;
     }
     task = xTaskCreateStatic(sound_task, "sound", sizeof(task_stack) / sizeof(task_stack[0]), NULL,
@@ -364,10 +364,16 @@ void sound_play_dtmf(uint16_t low, uint16_t high)
     }
 }
 
+// Silent: no beep at all, the keys' and the prompts' (the 1750 Hz heard while sending it is no prompt); no key beep:
+// the prompts only
 void sound_play(const int16_t *melody)
 {
-    if (((melody == SOUND_KEY) || (melody == SOUND_KEY_LONG)) &&
-        (settings.audio_prompt_mode == SOUND_PROMPT_NO_KEY_BEEP)) {
+    bool key = (melody == SOUND_KEY) || (melody == SOUND_KEY_LONG) || (melody == SOUND_KEY_FIRST_ITEM);
+
+    if ((melody != NULL) && (melody != SOUND_1750) && (settings.audio_prompt_mode == SOUND_PROMPT_SILENT)) {
+        return;
+    }
+    if (key && (settings.audio_prompt_mode == SOUND_PROMPT_NO_KEY_BEEP)) {
         return;
     }
     sound_play_volume(melody, 0xFF);
@@ -402,7 +408,7 @@ void sound_play_boot(void)
     }
     if ((custom_data_find(CUSTOM_DATA_TYPE_BEEP, &length) == 0) || (length > sizeof(data)) ||
         !custom_data_read(CUSTOM_DATA_TYPE_BEEP, data, length)) {
-        sound_play(SOUND_POWER_ON);
+        sound_play_volume(SOUND_POWER_ON, 0xFF); // its own option, silent or not
         return;
     }
     for (uint32_t i = 0; ((i + 1) < length) && (data[i + 1] != 0); i += 2) { // soundCreateSong()
@@ -412,7 +418,7 @@ void sound_play_boot(void)
     boot_melody[count] = -1;
     boot_melody[count + 1] = -1;
     if (count > 0) {
-        sound_play(boot_melody);
+        sound_play_volume(boot_melody, 0xFF);
     }
 }
 
@@ -429,12 +435,13 @@ void sound_tx_tones_changed(void)
 void sound_tx_tones_save(void)
 {
     if (tx_tones_changed &&
-        custom_data_write(SOUND_TX_TONES_DATA_TYPE, (const uint8_t *)&sound_tx_tones, sizeof(sound_tx_tones))) {
+        custom_data_write(CUSTOM_DATA_TYPE_TX_TONES, (const uint8_t *)&sound_tx_tones, sizeof(sound_tx_tones))) {
         tx_tones_changed = false;
     }
 }
 
+// until the beep is out of the FIFO: a transmission after it would cut its end (voice_play.c)
 bool sound_is_playing(void)
 {
-    return playing || (next != NULL);
+    return playing || (next != NULL) || voice_play_beep_busy();
 }

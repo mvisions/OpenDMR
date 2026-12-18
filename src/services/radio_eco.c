@@ -33,7 +33,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "util.h"
-#include "fd6818.h"
+#include "trx.h"
 #include "settings.h"
 #include "codeplug.h"
 #include "dmr.h"
@@ -86,7 +86,7 @@ static void rx_power(bool on)
         rx_settle(ECO_SETTLE_MS);
     } else {
         lna(false, 0);
-        fd6818_write(0x30, 0x0000); // radioPowerOff(): the FD6818 idle
+        trx_idle(); // radioPowerOff()
     }
 }
 
@@ -117,7 +117,7 @@ void eco_tick(void)
     if (!rs.has_channel || (level == 0) || (rs.channel.libre_dmr_flag1 & ECO_FLAG1_NO_ECO) || rs.is_transmitting || rs.ptt_down ||
         rs.has_carrier || rs.speaker_open || rs.audio_needs_amp || rs.beep_needs_amp || rs.broadcast_needs_amp || rs.is_scanning || vox_running() || aprs_pending() || data_pending() ||
         hotspot_active() ||
-        (rs.dmr_running && dmr_has_sync()) || rs.nxdn_running || rs.m17_running || rs.dmrs_running || active) {
+        (rs.dmr_running && dmr_has_sync()) || rs.nxdn_running || rs.aprs_running || rs.m17_running || rs.ysf_running || rs.dstar_running || rs.dmrs_running || rs.ssbs_running || active) {
         // NXDN, DMR in software: the recording needs the receiver on (for now); M17: the modem finds a transmission at
         // its preamble only
         eco_stop();
